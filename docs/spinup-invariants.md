@@ -578,8 +578,9 @@ reference to `refuseContested` (removed from the code) is reworded in the prune-
   **Discovery reads all three fields too** (SERV-509, `relate`). Selecting on
   `domain` alone let an application that lists this hostname among its *extra*
   ones read as absent, so a create landed a second application over somebody's
-  gate. Only a whole-host `domain` match is this hostname's **own**
-  application; one for another hostname that covers it whole (listed, or a
+  gate. Only a whole-host `domain` match that `servesWholeHost` confirms is this
+  hostname's **own** application (a bare `domain` over lists naming only a path
+  or a port is `hostPath`: beside, never adopted, and never owner only); one for another hostname that covers it whole (listed, or a
   wildcard with no own app) is `refused` and nothing is created; a path or a
   wildcard beside an own app is named in the step's detail. A bookmark gates
   nothing, so it covers nothing beyond its own `domain`. And an unread list is

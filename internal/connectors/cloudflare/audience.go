@@ -292,8 +292,13 @@ func notOneHostname(app rawApp) string {
 	case len(hosts) > 1:
 		return fmt.Sprintf("it serves several hostnames (%s)", strings.Join(hosts, ", "))
 	}
-	if d := appStr(app, "domain"); d != "" && servesWholeHost(app, hosts[0]) == hostAmbiguous {
-		return "its hostname fields disagree about whether it covers the whole host or a path"
+	if isWholeHost(appStr(app, "domain"), hosts[0]) {
+		switch servesWholeHost(app, hosts[0]) {
+		case hostAmbiguous:
+			return "its hostname fields disagree about whether it covers the whole host or a path"
+		case hostPath:
+			return "its `domain` names the whole host and its other hostname fields only a path or port"
+		}
 	}
 	return ""
 }
@@ -303,7 +308,8 @@ type relation int
 
 const (
 	relNone relation = iota
-	// relOwn — its `domain` is the hostname, whole: this hostname's application.
+	// relOwn — its `domain` is the hostname, whole, and neither of its lists
+	// narrows that to a path: this hostname's application.
 	relOwn
 	// relAmbiguous — relOwn or relPath, and its own fields disagree which.
 	relAmbiguous
@@ -322,9 +328,17 @@ func relate(app rawApp, hostname string) relation {
 		switch servesWholeHost(app, hostname) {
 		case hostAmbiguous:
 			return relAmbiguous
-		default:
+		case hostWhole:
 			return relOwn
 		}
+		// A bare `domain` over lists that name only a path beneath it gates that
+		// path and not the host. A wildcard in those lists still covers it all.
+		for _, uri := range append(destinationURIs(app), selfHostedDomains(app)...) {
+			if e := parseHostEntry(uri); e.wildcard() && e.whole && e.covers(hostname) {
+				return relWildcard
+			}
+		}
+		return relPath
 	}
 	// A bookmark gates nothing, so it covers nothing: at most it is a tile
 	// pointing at a page on the host.

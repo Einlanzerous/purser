@@ -221,9 +221,10 @@ The tree is the directory tour. Only the rules the tree does not show:
   A shared policy is attached as `{"id": …}` and never edited. Anything else
   deletes the gate or somebody else's access.
 - **`findApp` looks under every hostname an app lists** (`relate`: `domain`,
-  `self_hosted_domains`, `destinations`). Only a whole-host `domain` match is
-  the hostname's own app; a path-scoped one, such as the `bypass` webhook one,
-  is not. An app for another hostname covering this one whole, several, or
+  `self_hosted_domains`, `destinations`). Only a whole-host `domain` match that
+  `servesWholeHost` confirms is the hostname's own app; a path-scoped one, such
+  as the `bypass` webhook one, is not, even when its `domain` is the bare host
+  and only its lists name the path. An app for another hostname covering this one whole, several, or
   ambiguity is `ErrRefused`. `listAll` fails on a null or partial list, so an
   unread list is never "no app". `confirmGone` treats ambiguous as an error,
   never as absent; it asks about the id, then the hostname, and needs both.

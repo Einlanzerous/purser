@@ -223,6 +223,40 @@ func TestOwner_EnsureRefusesOnItsOwnRead(t *testing.T) {
 	}
 }
 
+// pathOnly is an application whose `domain` is the bare host while the named
+// lists cover only something narrower, so it gates that and not the host.
+func pathOnly(app map[string]any, narrower string, fields ...string) map[string]any {
+	for _, f := range fields {
+		if f == "destinations" {
+			app[f] = []any{map[string]any{"type": "public", "uri": narrower}}
+		} else {
+			app[f] = []any{narrower}
+		}
+	}
+	return app
+}
+
+// Such an app is not the host's gate, so it is never adopted as one: the
+// hostname-wide gate is created in front of it.
+func TestOwner_APathOnlyAppWithABareDomainIsNotTheHostsGate(t *testing.T) {
+	for name, app := range map[string]map[string]any{
+		"both lists":        pathOnly(appOn("p", ownHost, testSelfPolicy), ownHost+"/admin", "destinations", "self_hosted_domains"),
+		"a port":            pathOnly(appOn("p", ownHost, testSelfPolicy), ownHost+":8443", "destinations", "self_hosted_domains"),
+		"destinations only": pathOnly(appOn("p", ownHost, testSelfPolicy), ownHost+"/admin", "destinations"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if name == "destinations only" {
+				delete(app, "self_hosted_domains")
+			}
+			e := newOwnerEdge(t, &accessAPI{apps: []map[string]any{app}}, AccessConfig{})
+			res := e.ensure("", false)
+			if f := findingFor(t, res, model.ResourceAccessApp); f.Status != spinup.StepCreate || !f.Applied {
+				t.Errorf("access step = %s %q, want a new gate created", f.Status, f.Err)
+			}
+		})
+	}
+}
+
 // ─── creating ──────────────────────────────────────────────────────────────
 
 func TestOwner_DefaultCreatesOnlyAReferenceToTheOwnerPolicy(t *testing.T) {
@@ -454,11 +488,13 @@ func TestAudienceOf(t *testing.T) {
 		"private destination": {owner(func(a map[string]any) {
 			a["destinations"] = []any{map[string]any{"type": "private", "hostname": ownHost}}
 		}), set, AudienceCustom},
-		"ssh type":            {owner(func(a map[string]any) { a["type"] = "ssh" }), set, AudienceCustom},
-		"missing policy list": {owner(func(a map[string]any) { delete(a, "policies") }), set, AudienceUnreadable},
-		"null policy list":    {owner(func(a map[string]any) { a["policies"] = nil }), set, AudienceUnreadable},
-		"unreadable entry":    {owner(func(a map[string]any) { a["policies"] = []any{"x"} }), set, AudienceUnreadable},
-		"ids unknown":         {owner(func(map[string]any) {}), policySet{group: testGroup}, AudienceUnknown},
+		"bare domain over paths":  {rawApp(pathOnly(appOn("a", ownHost, testSelfPolicy), ownHost+"/admin", "destinations", "self_hosted_domains")), set, AudienceCustom},
+		"bare domain over a port": {rawApp(pathOnly(appOn("a", ownHost, testSelfPolicy), ownHost+":8443", "destinations")), set, AudienceCustom},
+		"ssh type":                {owner(func(a map[string]any) { a["type"] = "ssh" }), set, AudienceCustom},
+		"missing policy list":     {owner(func(a map[string]any) { delete(a, "policies") }), set, AudienceUnreadable},
+		"null policy list":        {owner(func(a map[string]any) { a["policies"] = nil }), set, AudienceUnreadable},
+		"unreadable entry":        {owner(func(a map[string]any) { a["policies"] = []any{"x"} }), set, AudienceUnreadable},
+		"ids unknown":             {owner(func(map[string]any) {}), policySet{group: testGroup}, AudienceUnknown},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -523,16 +559,17 @@ func TestList_Problems(t *testing.T) {
 		apps   []map[string]any
 		want   string
 	}{
-		"owner only":        {ownHost, []map[string]any{good}, ""},
-		"a tile beside it":  {ownHost, []map[string]any{good, tileOn("t", ownHost+"/x")}, ""},
-		"unset":             {"", []map[string]any{good}, "unset or blank"},
-		"blank":             {"  ", []map[string]any{good}, "unset or blank"},
-		"malformed":         {ownHost + ",", []map[string]any{good}, "malformed"},
-		"no application":    {ownHost, nil, "no Access application"},
-		"only a tile":       {ownHost, []map[string]any{tileOn("t", ownHost)}, "no Access application"},
-		"members":           {ownHost, []map[string]any{appOn("own", ownHost, testMembersPolicy)}, "is members"},
-		"members on a path": {ownHost, []map[string]any{good, appOn("p", ownHost+"/a", testMembersPolicy)}, "is members"},
-		"members wildcard":  {ownHost, []map[string]any{good, appOn("w", "*."+testZoneName, testMembersPolicy)}, "is custom"},
+		"owner only":               {ownHost, []map[string]any{good}, ""},
+		"a tile beside it":         {ownHost, []map[string]any{good, tileOn("t", ownHost+"/x")}, ""},
+		"unset":                    {"", []map[string]any{good}, "unset or blank"},
+		"blank":                    {"  ", []map[string]any{good}, "unset or blank"},
+		"malformed":                {ownHost + ",", []map[string]any{good}, "malformed"},
+		"no application":           {ownHost, nil, "no Access application"},
+		"only a tile":              {ownHost, []map[string]any{tileOn("t", ownHost)}, "no Access application"},
+		"only a path, bare domain": {ownHost, []map[string]any{pathOnly(appOn("p", ownHost, testSelfPolicy), ownHost+"/a", "destinations", "self_hosted_domains")}, "no Access application"},
+		"members":                  {ownHost, []map[string]any{appOn("own", ownHost, testMembersPolicy)}, "is members"},
+		"members on a path":        {ownHost, []map[string]any{good, appOn("p", ownHost+"/a", testMembersPolicy)}, "is members"},
+		"members wildcard":         {ownHost, []map[string]any{good, appOn("w", "*."+testZoneName, testMembersPolicy)}, "is custom"},
 		"listed by another": {ownHost, []map[string]any{good,
 			listingUnderExtraNames(appOn("l", ownHost, testMembersPolicy), "destinations", ownHost)}, "is custom"},
 	}

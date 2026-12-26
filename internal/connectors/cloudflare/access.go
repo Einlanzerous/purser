@@ -1519,7 +1519,9 @@ func servesWholeHost(app rawApp, hostname string) hostVerdict {
 	for _, field := range [][]string{destinationURIs(app), selfHostedDomains(app)} {
 		named, whole := 0, 0
 		for _, uri := range field {
-			if domainHost(uri) != hostname {
+			// parseHostEntry, so an entry carrying a port still names this host
+			// and, not being whole, narrows it.
+			if parseHostEntry(uri).host != hostname {
 				continue // some other host is not this predicate's business
 			}
 			named++

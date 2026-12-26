@@ -254,15 +254,15 @@ func (s ServiceSpec) Normalized() ServiceSpec {
 		// A DNS record value, and DNS is case-insensitive.
 		s.Upstream = strings.ToLower(s.Upstream)
 	}
-	// Trimmed like the other refs above, and defaulted here rather than at each
-	// surface so the CLI and the HTTP API cannot disagree about what an omitted
-	// logo means.
 	// The default is the narrowest audience there is, applied here for the
 	// reason the logo's is: the CLI and the HTTP API cannot disagree about what
 	// leaving it out means.
 	if s.Access == "" {
 		s.Access = AccessSelf
 	}
+	// Trimmed like the other refs above, and defaulted here rather than at each
+	// surface so the CLI and the HTTP API cannot disagree about what an omitted
+	// logo means.
 	if s.Logo = LogoRef(strings.TrimSpace(string(s.Logo))); s.Logo == "" {
 		s.Logo = LogoPlacard
 	}

@@ -226,6 +226,13 @@ type CloudflareConfig struct {
 	AppsNote   string // PURSER_CF_APPS_NOTE
 	Launcher   string // PURSER_LAUNCHER_URL; empty => derived from TeamDomain
 
+	// SelfPolicyID and MembersPolicyID are the two reusable Access policies a
+	// gate references by id (SERV-509): owner-only and members. Undefaulted,
+	// like the zone and tunnel ids below: a wrong one could open private apps, so the Access
+	// provisioner reads and checks both before using either.
+	SelfPolicyID    string // PURSER_CF_ACCESS_SELF_POLICY_ID
+	MembersPolicyID string // PURSER_CF_ACCESS_MEMBERS_POLICY_ID
+
 	// ZoneID and TunnelID are the service spin-up axis's coordinates (PRSR-22):
 	// the zone DNS records get created in, and the cloudflared tunnel whose
 	// ingress those hostnames route through. The tunnel is remotely-managed
@@ -249,13 +256,6 @@ type CloudflareConfig struct {
 	// Neither gets a default, unlike TeamDomain above. They are account-specific
 	// opaque ids, and a wrong one here would have Purser writing DNS records
 	// into somebody else's zone rather than merely rendering a wrong link.
-	// SelfPolicyID and MembersPolicyID are the two reusable Access policies a
-	// gate references by id (SERV-509): owner-only and members. Undefaulted,
-	// like the ids below: a wrong one could open private apps, so the Access
-	// provisioner reads and checks both before using either.
-	SelfPolicyID    string // PURSER_CF_ACCESS_SELF_POLICY_ID
-	MembersPolicyID string // PURSER_CF_ACCESS_MEMBERS_POLICY_ID
-
 	ZoneID   string // PURSER_CF_ZONE_ID
 	TunnelID string // PURSER_CF_TUNNEL_ID
 }
