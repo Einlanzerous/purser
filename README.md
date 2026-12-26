@@ -241,6 +241,7 @@ purser offboard --email EMAIL [--to svc1,svc2] [--apply]   # revoke access; prev
 purser provision-service --service KEY --hostname HOST --mode tunnelled|direct --upstream UPSTREAM [--access self|gated|bookmark|none] [--tunnel prod] [--logo placard|none|URL] [--apply] [--prune] [--reassign-from KEY]
 purser teardown-service --service KEY --hostname HOST [--apply]   # take the edge down; previews by default
 purser access                # who may reach every Access app, read-only
+purser set-access --to self|members --hostname HOST [--hostname HOST ...] [--apply]   # previews by default
 purser audit [--email EMAIL] [--to svc1,svc2]              # report drift, read-only
 purser reconcile --email EMAIL | --all [--to svc1,svc2]    # repair records
 purser migrate               # apply DB migrations and exit
@@ -445,7 +446,7 @@ members group (members). If either configured policy fails, or both settings nam
 one policy, neither is used.
 
 **Who may reach an application is set when it is created, and `provision-service`
-never changes it.** Against an existing application the step succeeds only when
+never changes it** — [`set-access`](#opening-an-app-or-closing-it) does. Against an existing application the step succeeds only when
 the audience is the one asked for, and otherwise reports `refused` and writes
 nothing — so a re-run against a members app needs `--access gated` typed out.
 Its name, logo and launcher tile are still corrected when the audience is right.
@@ -553,6 +554,51 @@ not exist, so the hostname does not work.
 > test suite is against an httptest fake. The provisioners' behaviour is pinned,
 > and the ingress matcher is read from cloudflared's own source rather than
 > inferred — but that is not the same as having watched it run.
+
+### Opening an app, or closing it
+
+```
+purser set-access --to self|members --hostname HOST [--hostname HOST ...] [--apply]
+```
+
+This is the only command that changes who may reach an application that already
+exists. It works on applications Purser did not create, and records nothing.
+There is no default direction, and without `--apply` it writes nothing:
+
+```
+$ purser set-access --to members --hostname cook.example.com --hostname satlink.example.com
+HOSTNAME              NOW          AFTER     CHANGE
+cook.example.com      owner only   members   2 people gain access: Ada, bea@example.com
+satlink.example.com   members      members   none
+Anyone invited later gets in too.
+An app can also keep its own list of who may sign in (Alembic does), which this does not change.
+Nothing changed; add --apply.
+```
+
+People are the members group, by the name Purser has recorded and otherwise by
+address. The owner is listed too if they would gain or lose access.
+
+- **It takes only an `owner only` or `members` application.** `custom`,
+  `bookmark` and `unreadable` ones are refused and stay a dashboard job, locked
+  hostnames included.
+- **All or nothing on the check.** If any named hostname is refused, none is
+  changed. The whole check runs again before each write, and an application that
+  changed since stops the run; before the first write that means nothing changes.
+- **Opening is refused** for a hostname in `PURSER_OWNER_ONLY_HOSTS`, while that
+  list is unset, blank or malformed, and when the members group cannot be read or
+  holds anything but email addresses.
+- **Closing is not stopped by the lock list**, and goes ahead if the group cannot
+  be listed, saying so. It still needs both shared policies to pass their checks
+  when both are configured.
+- **The write swaps the policy list** for a reference to the shared policy and
+  sends every other setting back as read. The application is then read again,
+  and only that read can report success: the audience asked for, on the same
+  AUD. A failed or unclear write stops the run, lists what did and did not
+  change, and exits non-zero.
+- **Closing signs everyone out** of the application, the owner included, because
+  Cloudflare checks a person when they sign in. It does so even when the
+  application was already owner only, so running it again retries a failed
+  sign-out. A failed one is reported and exits non-zero.
 
 ### Seeing who can reach what
 
@@ -824,9 +870,9 @@ they contain; only the actions that need one are affected.
 
 | setting | what it is | when it is missing |
 |---|---|---|
-| `PURSER_CF_ACCESS_SELF_POLICY_ID` | id of the reusable owner-only policy | `self` is `unavailable` |
-| `PURSER_CF_ACCESS_MEMBERS_POLICY_ID` | id of the reusable members policy | `gated` is `unavailable` |
-| `PURSER_OWNER_ONLY_HOSTS` | comma-separated hostnames that stay owner-only | only `self` is accepted, for every hostname |
+| `PURSER_CF_ACCESS_SELF_POLICY_ID` | id of the reusable owner-only policy | `self` and `set-access --to self` are `unavailable` |
+| `PURSER_CF_ACCESS_MEMBERS_POLICY_ID` | id of the reusable members policy | `gated` and `set-access --to members` are `unavailable` |
+| `PURSER_OWNER_ONLY_HOSTS` | comma-separated hostnames that stay owner-only | only `self` is accepted, for every hostname, and nothing can be opened |
 
 `purser access` prints the reusable policies and their ids.
 
@@ -844,6 +890,7 @@ actually needs, which had drifted from what the docs claimed:
 | Access: Organizations, Identity Providers, and Groups → Edit | Account | `invite` — the Access group's member list |
 | Access: Apps → Edit | Account | service spin-up |
 | Access: Policies → Edit | Account | service spin-up |
+| Access: Apps and Policies → Revoke | Account | `set-access --to self` — signing people out. Cloudflare's API reference names it; **not yet tried with this token** |
 | Cloudflare Tunnel → Edit | Account | service spin-up — tunnel ingress |
 | DNS → Edit | **Zone**, scoped to the one zone | service spin-up — DNS records |
 

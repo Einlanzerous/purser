@@ -775,7 +775,11 @@ created and `provision-service` never changes it: a different one on an existing
 application is `refused`. Audiences are classified by allow-list, a hostname is
 looked for under every hostname an application lists, and the hostnames in
 `PURSER_OWNER_ONLY_HOSTS` accept only `self` (an unset or unreadable list locks
-everything to `self`). `purser access` is the read-only view of all of it. The
+everything to `self`). `purser access` is the read-only view of all of it.
+`purser set-access` (SERV-510) is the one thing that changes an audience: it
+previews, swaps the single policy reference on an `owner only` or `members`
+application, verifies by reading it back, and on closing ends its sessions. It is
+CLI only and writes no record. The
 table above is the shape, not a promise about `direct`: its record is unproxied,
 so an application in front of it gates nothing. The invariants are in
 [spinup-invariants.md](spinup-invariants.md).
