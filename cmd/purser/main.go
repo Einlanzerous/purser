@@ -12,6 +12,7 @@
 //	purser provision-service --service … --hostname …  # stand up a service's edge
 //	purser teardown-service --service … --hostname …   # take it down; previews unless --apply
 //	purser access               # who may reach each Access app; reads only
+//	purser set-access --to self|members --hostname … # close or open an app; previews unless --apply
 //	purser person add --name … --email …  # record someone; provisions nothing
 //	purser person list          # the roster: who has what, from local records
 //	purser person show --email … # one person in full, from local records
@@ -70,6 +71,8 @@ func main() {
 		runTeardownService(args)
 	case "access":
 		runAccess(args)
+	case "set-access":
+		runSetAccess(args)
 	case "person":
 		runPerson(args)
 	case "audit":
@@ -82,7 +85,7 @@ func main() {
 		fmt.Println(version.Get().Version)
 	default:
 		fmt.Fprintf(os.Stderr, "purser: unknown command %q\n", cmd)
-		fmt.Fprintln(os.Stderr, "commands: serve, invite, offboard, provision-service, teardown-service, access, person, audit, reconcile, migrate, version")
+		fmt.Fprintln(os.Stderr, "commands: serve, invite, offboard, provision-service, teardown-service, access, set-access, person, audit, reconcile, migrate, version")
 		os.Exit(2)
 	}
 }
@@ -196,8 +199,8 @@ func spinupRegistry(cfg config.Config) *spinup.Registry {
 	)
 }
 
-// accessConfig is shared by the spin-up step and `purser access`, so the two
-// cannot read the account with different settings.
+// accessConfig is shared by the spin-up step, `purser access` and `purser
+// set-access`, so they cannot read the account with different settings.
 func accessConfig(cfg config.Config) cloudflare.AccessConfig {
 	return cloudflare.AccessConfig{
 		APIToken:        cfg.Cloudflare.APIToken,
