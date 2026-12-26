@@ -16,6 +16,11 @@ type Config struct {
 	Addr        string // HTTP listen address (PURSER_ADDR)
 	DatabaseURL string // Postgres DSN (PURSER_DATABASE_URL | DATABASE_URL)
 	APIToken    string // bearer token protecting the HTTP API (PURSER_API_TOKEN)
+	// OwnerOnlyHosts is PURSER_OWNER_ONLY_HOSTS as written: hostnames Purser
+	// will only ever keep owner-only, comma-separated. Raw and undefaulted on
+	// purpose. spinup.ParseLockList reads it, and an unset, blank or malformed
+	// value restricts every spin-up to owner-only rather than stopping Purser.
+	OwnerOnlyHosts string
 
 	Switchyard SwitchyardConfig
 	Cloudflare CloudflareConfig
@@ -244,6 +249,13 @@ type CloudflareConfig struct {
 	// Neither gets a default, unlike TeamDomain above. They are account-specific
 	// opaque ids, and a wrong one here would have Purser writing DNS records
 	// into somebody else's zone rather than merely rendering a wrong link.
+	// SelfPolicyID and MembersPolicyID are the two reusable Access policies a
+	// gate references by id (SERV-509): owner-only and members. Undefaulted,
+	// like the ids below: a wrong one could open private apps, so the Access
+	// provisioner reads and checks both before using either.
+	SelfPolicyID    string // PURSER_CF_ACCESS_SELF_POLICY_ID
+	MembersPolicyID string // PURSER_CF_ACCESS_MEMBERS_POLICY_ID
+
 	ZoneID   string // PURSER_CF_ZONE_ID
 	TunnelID string // PURSER_CF_TUNNEL_ID
 }
@@ -301,21 +313,26 @@ func Load() Config {
 		Addr:        envOr("PURSER_ADDR", ":4006"),
 		DatabaseURL: firstEnv([]string{"PURSER_DATABASE_URL", "DATABASE_URL"}, defaultDatabaseURL),
 		APIToken:    os.Getenv("PURSER_API_TOKEN"),
+
+		OwnerOnlyHosts: os.Getenv("PURSER_OWNER_ONLY_HOSTS"),
 		Switchyard: SwitchyardConfig{
 			BaseURL:  envOr("PURSER_SWITCHYARD_BASE_URL", "http://switchyard:4002"),
 			Token:    os.Getenv("PURSER_SWITCHYARD_TOKEN"),
 			LoginURL: envOr("PURSER_SWITCHYARD_URL", "https://switchyard.zerogravity.industries"),
 		},
 		Cloudflare: CloudflareConfig{
-			APIToken:   os.Getenv("PURSER_CF_API_TOKEN"),
-			AccountID:  os.Getenv("PURSER_CF_ACCOUNT_ID"),
-			GroupID:    os.Getenv("PURSER_CF_ACCESS_GROUP_ID"),
-			GroupName:  envOr("PURSER_CF_ACCESS_GROUP_NAME", "zerogravity-members"),
-			TeamDomain: envOr("PURSER_CF_TEAM_DOMAIN", "zero-gravity-industries.cloudflareaccess.com"),
-			AppsNote:   envOr("PURSER_CF_APPS_NOTE", "Switchyard and the other tunneled Construct apps"),
-			Launcher:   os.Getenv("PURSER_LAUNCHER_URL"),
-			ZoneID:     os.Getenv("PURSER_CF_ZONE_ID"),
-			TunnelID:   os.Getenv("PURSER_CF_TUNNEL_ID"),
+			APIToken:        os.Getenv("PURSER_CF_API_TOKEN"),
+			AccountID:       os.Getenv("PURSER_CF_ACCOUNT_ID"),
+			GroupID:         os.Getenv("PURSER_CF_ACCESS_GROUP_ID"),
+			GroupName:       envOr("PURSER_CF_ACCESS_GROUP_NAME", "zerogravity-members"),
+			TeamDomain:      envOr("PURSER_CF_TEAM_DOMAIN", "zero-gravity-industries.cloudflareaccess.com"),
+			AppsNote:        envOr("PURSER_CF_APPS_NOTE", "Switchyard and the other tunneled Construct apps"),
+			Launcher:        os.Getenv("PURSER_LAUNCHER_URL"),
+			SelfPolicyID:    strings.TrimSpace(os.Getenv("PURSER_CF_ACCESS_SELF_POLICY_ID")),
+			MembersPolicyID: strings.TrimSpace(os.Getenv("PURSER_CF_ACCESS_MEMBERS_POLICY_ID")),
+
+			ZoneID:   os.Getenv("PURSER_CF_ZONE_ID"),
+			TunnelID: os.Getenv("PURSER_CF_TUNNEL_ID"),
 		},
 		Lyceum: LyceumConfig{
 			BaseURL:    envOr("PURSER_LYCEUM_BASE_URL", "http://lyceum:4005"),

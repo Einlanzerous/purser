@@ -98,7 +98,7 @@ func req(apply bool) TeardownRequest {
 func TestTeardown_RemovesDNSFirst(t *testing.T) {
 	st, _ := seeded(t)
 	var log []model.ResourceKind
-	svc := New(st, NewRegistry(allKinds(&log)...))
+	svc := newTestService(st, NewRegistry(allKinds(&log)...))
 
 	if _, err := svc.Teardown(context.Background(), req(true)); err != nil {
 		t.Fatal(err)
@@ -138,7 +138,7 @@ func TestTeardownOrder_IsKindOrderReversed(t *testing.T) {
 func TestTeardown_ADryRunCallsNoProvisioner(t *testing.T) {
 	st, _ := seeded(t)
 	provs := allKinds(new([]model.ResourceKind))
-	svc := New(st, NewRegistry(provs...))
+	svc := newTestService(st, NewRegistry(provs...))
 
 	res, err := svc.Teardown(context.Background(), req(false))
 	if err != nil {
@@ -173,7 +173,7 @@ func TestTeardown_ADryRunCallsNoProvisioner(t *testing.T) {
 func TestTeardown_ApplyRemovesAndRecords(t *testing.T) {
 	st, rows := seeded(t)
 	provs := allKinds(new([]model.ResourceKind))
-	svc := New(st, NewRegistry(provs...))
+	svc := newTestService(st, NewRegistry(provs...))
 
 	res, err := svc.Teardown(context.Background(), req(true))
 	if err != nil {
@@ -225,7 +225,7 @@ func TestTeardown_RefusesAHostnameRecordedToAnotherService(t *testing.T) {
 	st.rows[key(teardownHost, model.ResourceDNSRecord)] = row
 
 	provs := allKinds(new([]model.ResourceKind))
-	_, err := New(st, NewRegistry(provs...)).Teardown(context.Background(), req(true))
+	_, err := newTestService(st, NewRegistry(provs...)).Teardown(context.Background(), req(true))
 	if !errors.Is(err, ErrHostnameNotThisService) {
 		t.Fatalf("want ErrHostnameNotThisService, got %v", err)
 	}
@@ -258,7 +258,7 @@ func TestTeardown_RefusesWhenOneKindDisagrees(t *testing.T) {
 	row.ServiceKey = "chronicle"
 	st.rows[key(teardownHost, model.ResourceTunnelRoute)] = row
 
-	_, err := New(st, NewRegistry(allKinds(new([]model.ResourceKind))...)).
+	_, err := newTestService(st, NewRegistry(allKinds(new([]model.ResourceKind))...)).
 		Teardown(context.Background(), req(true))
 	if !errors.Is(err, ErrHostnameNotThisService) {
 		t.Fatalf("want ErrHostnameNotThisService, got %v", err)
@@ -279,7 +279,7 @@ func TestTeardown_ARemovedRowFromAFormerOwnerDoesNotRefuse(t *testing.T) {
 		ExternalID: "app-1",
 	})
 
-	res, err := New(st, NewRegistry(allKinds(new([]model.ResourceKind))...)).
+	res, err := newTestService(st, NewRegistry(allKinds(new([]model.ResourceKind))...)).
 		Teardown(context.Background(), req(false))
 	if err != nil {
 		t.Fatalf("a removed row from a former owner must not refuse the run: %v", err)
@@ -291,7 +291,7 @@ func TestTeardown_ARemovedRowFromAFormerOwnerDoesNotRefuse(t *testing.T) {
 
 // Both identifiers are required, and refused before anything is read.
 func TestTeardown_RequiresBothIdentifiers(t *testing.T) {
-	svc := New(newStore(), NewRegistry())
+	svc := newTestService(newStore(), NewRegistry())
 	for name, r := range map[string]TeardownRequest{
 		"no service":  {Hostname: teardownHost},
 		"no hostname": {ServiceKey: "interlock"},
@@ -312,7 +312,7 @@ func TestTeardown_RequiresBothIdentifiers(t *testing.T) {
 // to find what it was going to remove.
 func TestTeardown_FoldsItsIdentifiersLikeTheSpecDoes(t *testing.T) {
 	st, _ := seeded(t)
-	res, err := New(st, NewRegistry(allKinds(new([]model.ResourceKind))...)).
+	res, err := newTestService(st, NewRegistry(allKinds(new([]model.ResourceKind))...)).
 		Teardown(context.Background(), TeardownRequest{
 			ServiceKey: "  Interlock ",
 			Hostname:   "  INTERLOCK.zerogravity.industries.  ",
@@ -342,7 +342,7 @@ func TestTeardown_NoRecordIsNotTheSameAsAlreadyRemoved(t *testing.T) {
 	})
 	provs := allKinds(new([]model.ResourceKind))
 
-	res, err := New(st, NewRegistry(provs...)).Teardown(context.Background(), req(true))
+	res, err := newTestService(st, NewRegistry(provs...)).Teardown(context.Background(), req(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestTeardown_AFailedDNSRemovalBlocksTheRest(t *testing.T) {
 	app := &orderProv{fakeProv: fakeProv{kind: model.ResourceAccessApp}, log: new([]model.ResourceKind)}
 	route := &orderProv{fakeProv: fakeProv{kind: model.ResourceTunnelRoute}, log: new([]model.ResourceKind)}
 
-	res, err := New(st, NewRegistry(dns, app, route)).Teardown(context.Background(), req(true))
+	res, err := newTestService(st, NewRegistry(dns, app, route)).Teardown(context.Background(), req(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +412,7 @@ func TestTeardown_NoRecordedDNSWarnsRatherThanBlocking(t *testing.T) {
 	st.put(model.ServiceResource{
 		ServiceKey: "interlock", Hostname: teardownHost, Kind: model.ResourceAccessApp, ExternalID: "app-1",
 	})
-	res, err := New(st, NewRegistry(allKinds(new([]model.ResourceKind))...)).
+	res, err := newTestService(st, NewRegistry(allKinds(new([]model.ResourceKind))...)).
 		Teardown(context.Background(), req(false))
 	if err != nil {
 		t.Fatal(err)
@@ -443,7 +443,7 @@ func TestTeardown_AnUnconfiguredProvisionerReadsTheSameInThePlanAndTheApply(t *t
 			st, _ := seeded(t)
 			dns := &refuser{fakeProv: fakeProv{kind: model.ResourceDNSRecord},
 				err: fmt.Errorf("%w: set PURSER_CF_ZONE_ID", ErrUnavailable)}
-			res, err := New(st, NewRegistry(dns,
+			res, err := newTestService(st, NewRegistry(dns,
 				&fakeProv{kind: model.ResourceAccessApp},
 				&fakeProv{kind: model.ResourceTunnelRoute})).
 				Teardown(context.Background(), req(apply))
@@ -476,7 +476,7 @@ func TestTeardown_RefusedIsNotFailed(t *testing.T) {
 	st, _ := seeded(t)
 	dns := &fakeProv{kind: model.ResourceDNSRecord,
 		teardownErr: fmt.Errorf("%w: the catch-all is not last", ErrRefused)}
-	res, err := New(st, NewRegistry(dns,
+	res, err := newTestService(st, NewRegistry(dns,
 		&fakeProv{kind: model.ResourceAccessApp},
 		&fakeProv{kind: model.ResourceTunnelRoute})).
 		Teardown(context.Background(), req(true))
@@ -496,7 +496,7 @@ func TestTeardown_RefusedIsNotFailed(t *testing.T) {
 func TestTeardown_RemovedNotRecordedIsItsOwnStatus(t *testing.T) {
 	st, _ := seeded(t)
 	st.failRemove = errors.New("store: connection reset")
-	res, err := New(st, NewRegistry(allKinds(new([]model.ResourceKind))...)).
+	res, err := newTestService(st, NewRegistry(allKinds(new([]model.ResourceKind))...)).
 		Teardown(context.Background(), req(true))
 	if err != nil {
 		t.Fatal(err)
@@ -528,7 +528,7 @@ func TestTeardown_AProvisionerWarningReachesTheReport(t *testing.T) {
 	st, _ := seeded(t)
 	route := &fakeProv{kind: model.ResourceTunnelRoute,
 		removed: Removal{Detail: "removed 1 rule", Warning: "another writer changed the shared configuration"}}
-	res, err := New(st, NewRegistry(&fakeProv{kind: model.ResourceDNSRecord},
+	res, err := newTestService(st, NewRegistry(&fakeProv{kind: model.ResourceDNSRecord},
 		&fakeProv{kind: model.ResourceAccessApp}, route)).
 		Teardown(context.Background(), req(true))
 	if err != nil {
@@ -555,7 +555,7 @@ func TestTeardown_AProvisionerWarningReachesTheReport(t *testing.T) {
 // lives on the result so the CLI's exit code and the HTTP response cannot drift.
 func TestTeardownResult_PendingIsNotAVerdict(t *testing.T) {
 	st, _ := seeded(t)
-	res, err := New(st, NewRegistry(
+	res, err := newTestService(st, NewRegistry(
 		NewUnavailable(model.ResourceDNSRecord, "DNS record", "set PURSER_CF_ZONE_ID"),
 		NewUnavailable(model.ResourceAccessApp, "Access application", "set PURSER_CF_API_TOKEN"),
 		NewUnavailable(model.ResourceTunnelRoute, "ingress route", "set PURSER_CF_API_TOKEN"),
@@ -576,7 +576,7 @@ func TestTeardownResult_PendingIsNotAVerdict(t *testing.T) {
 // "nothing to do": the resource is still there and the row still says so.
 func TestTeardown_AnUnregisteredKindIsUnavailableNotSilence(t *testing.T) {
 	st, _ := seeded(t)
-	res, err := New(st, NewRegistry(&fakeProv{kind: model.ResourceDNSRecord})).
+	res, err := newTestService(st, NewRegistry(&fakeProv{kind: model.ResourceDNSRecord})).
 		Teardown(context.Background(), req(false))
 	if err != nil {
 		t.Fatal(err)

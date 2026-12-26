@@ -238,8 +238,9 @@ purser person add --name NAME --email EMAIL [--type human|agent] [--rename] [--a
 purser person list [--to svc1,svc2] [--type human|agent] [--all] [--json]   # the roster
 purser person show --email EMAIL [--json]                  # one person in full
 purser offboard --email EMAIL [--to svc1,svc2] [--apply]   # revoke access; previews by default
-purser provision-service --service KEY --hostname HOST --mode tunnelled|direct --upstream UPSTREAM --access gated|bookmark|none [--tunnel prod] [--logo placard|none|URL] [--apply] [--prune] [--reassign-from KEY]
+purser provision-service --service KEY --hostname HOST --mode tunnelled|direct --upstream UPSTREAM [--access self|gated|bookmark|none] [--tunnel prod] [--logo placard|none|URL] [--apply] [--prune] [--reassign-from KEY]
 purser teardown-service --service KEY --hostname HOST [--apply]   # take the edge down; previews by default
+purser access                # who may reach every Access app, read-only
 purser audit [--email EMAIL] [--to svc1,svc2]              # report drift, read-only
 purser reconcile --email EMAIL | --all [--to svc1,svc2]    # repair records
 purser migrate               # apply DB migrations and exit
@@ -417,13 +418,55 @@ Two orderings are load-bearing rather than cosmetic:
 - **DNS goes last**, because it is the step that makes the hostname resolve. The
   other two are inert until something does.
 - **...and is held back if what it depends on didn't land.** Ordering only closes
-  the window when the earlier step *succeeded*, so a `gated` service whose Access
-  step failed, was unavailable, or couldn't be read reports its DNS step as
-  `blocked` and publishes nothing. Publishing anyway would leave a service that
-  is meant to be gated reachable and **ungated** — which, unlike a 502, does not
-  announce itself. A `bookmark` app is deliberately *not* a prerequisite: it is a
-  launcher tile in front of a service with its own login, so its absence costs an
-  icon, not a gate.
+  the window when the earlier step *succeeded*, so a `self` or `gated` service
+  whose Access step failed, was unavailable, or couldn't be read reports its DNS
+  step as `blocked` and publishes nothing. Publishing anyway would leave a
+  service that is meant to be gated reachable and **ungated** — which, unlike a
+  502, does not announce itself. A `bookmark` app is deliberately *not* a
+  prerequisite in that sense: it is a launcher tile in front of a service with
+  its own login, so a tile that fails to write costs an icon, not a gate. An
+  Access step that is `refused`, `unknown` or `unavailable` holds DNS back for
+  every shape, because nobody has established what is in front of the hostname.
+
+#### Who may reach it
+
+| `--access` | what it creates |
+|---|---|
+| `self` (the default) | a gate referencing the shared **owner-only** policy |
+| `gated` | a gate referencing the shared **members** policy |
+| `bookmark` | a launcher tile; the service's own login is the only gate |
+| `none` | nothing |
+
+Omitting it means `self`, on the CLI and over HTTP. Purser references the two
+shared policies by id and never edits them. Before using them it reads both and
+checks that each is what its setting says: reusable, `allow`, nothing in require
+or exclude, and including exactly one email address (owner) or exactly the
+members group (members). If either configured policy fails, or both settings name
+one policy, neither is used.
+
+**Who may reach an application is set when it is created, and `provision-service`
+never changes it.** Against an existing application the step succeeds only when
+the audience is the one asked for, and otherwise reports `refused` and writes
+nothing — so a re-run against a members app needs `--access gated` typed out.
+Its name, logo and launcher tile are still corrected when the audience is right.
+A gate is never turned into a bookmark or back, `none` is refused while the
+hostname has an application (with or without `--prune`), and nothing is created
+over an application for another hostname that covers this one.
+
+An application reads as **owner only** only if it is `self_hosted`, serves this
+one hostname, and has exactly one policy, the owner-only one. **Members** is the
+same with the members policy, or with the private copy of the members rule that
+earlier releases wrote. Anything else is `custom` or `unreadable`. A hostname is
+looked for under every hostname an application lists, not just its `domain`.
+
+Hostnames in `PURSER_OWNER_ONLY_HOSTS` accept only `self`. While that list is
+unset, blank or malformed, **every** hostname accepts only `self`, so losing the
+setting cannot unlock anything.
+
+> **A `direct` service is not gated by its application.** Purser creates direct
+> DNS records unproxied ("DNS only"), and Access only sits in front of traffic
+> that goes through Cloudflare. A service that must be owner-only belongs on the
+> tunnel.
 
 The statuses that need a human each say something different, and each gets its
 own line rather than a shared count:
@@ -448,14 +491,17 @@ Purser recorded here on an earlier run and this spec doesn't want — still live
 and reported on its own line because nothing else in the report would mention it.
 It doesn't count as needing a human: the claim the exit code makes is "the spec
 is satisfied", not "nothing else is here". Passing `--prune` asks for it to be
-removed, at which point it reads `prune` and *is* work outstanding.
+removed, at which point it reads `prune` and *is* work outstanding. The Access
+application is the exception: `provision-service` never deletes one, so its
+`prune` only clears Purser's record of an application that is already gone.
+`teardown-service` is what removes a gate.
 
 A spin-up writes only **this** service's edge. A hostname whose records name
 another service is refused outright — on the plan as much as the apply, before
 anything upstream is contacted — because the additive steps are keyed on
 hostname and would otherwise write this spec onto that service's resources: a
-`bookmark` spec against somebody's *gated* application strips its gate and
-leaves it resolving. The refusal names the owner and the two ways forward. If
+`direct` spec against somebody's tunnelled service repoints their record. The
+refusal names the owner and the two ways forward. If
 the hostname is genuinely moving, `--reassign-from KEY` names the previous
 owner, and every row recorded to it moves with the hostname (an orphan
 included, so a move never leaves the hostname half-owned; if a step fails
@@ -507,6 +553,20 @@ not exist, so the hostname does not work.
 > test suite is against an httptest fake. The provisioners' behaviour is pinned,
 > and the ingress matcher is read from cloudflared's own source rather than
 > inferred — but that is not the same as having watched it run.
+
+### Seeing who can reach what
+
+`purser access` lists every Access application with its name, audience,
+policies, id, AUD, last change and logo, the reusable policies with their ids,
+and the locked hostnames. It reads Cloudflare only (no database) and writes
+nothing. Every other application covering a listed hostname — a wildcard, an
+extra hostname, a path — is shown beside it.
+
+It exits non-zero when `PURSER_OWNER_ONLY_HOSTS` is unset, blank or malformed,
+or when a locked hostname is not fully owner only: its own application, anything
+else covering it, or having no application at all (which is how a typo in the
+list shows up). Audiences read `unknown` until both shared-policy settings are
+set and pass their checks.
 
 ### Auditing and reconciling
 
@@ -694,6 +754,8 @@ construct_net/Tailscale isolation).
   up a service's edge. Omitting `apply` returns a plan and writes nothing;
   `prune` also removes what the spec no longer calls for; a hostname whose
   records name another service is a `409` unless `reassign_from` names it.
+  `access` is `self`, `gated`, `bookmark` or `none`, and `self` when omitted
+  (see [Who may reach it](#who-may-reach-it)).
   `logo` is a ref rather than a URL — `"placard"` (the default; resolve the
   mark by service key), `"none"` (clear the icon), or an explicit `https://`
   URL. The old `logo_url` is refused
@@ -754,7 +816,19 @@ so the caller can correct the address or the name.
 Env vars, `PURSER_`-prefixed, with a `DATABASE_URL` fallback — see
 [`.env.example`](.env.example). Key ones: `PURSER_DATABASE_URL`,
 `PURSER_API_TOKEN`, `PURSER_SWITCHYARD_TOKEN`, `PURSER_LYCEUM_OWNER_TOKEN`,
-`PURSER_CF_*`, `PURSER_LAUNCHER_URL`, `PURSER_SMTP_*`.
+`PURSER_CF_*`, `PURSER_OWNER_ONLY_HOSTS`, `PURSER_LAUNCHER_URL`,
+`PURSER_SMTP_*`.
+
+Three settings decide who a spin-up may let in. Purser always starts, whatever
+they contain; only the actions that need one are affected.
+
+| setting | what it is | when it is missing |
+|---|---|---|
+| `PURSER_CF_ACCESS_SELF_POLICY_ID` | id of the reusable owner-only policy | `self` is `unavailable` |
+| `PURSER_CF_ACCESS_MEMBERS_POLICY_ID` | id of the reusable members policy | `gated` is `unavailable` |
+| `PURSER_OWNER_ONLY_HOSTS` | comma-separated hostnames that stay owner-only | only `self` is accepted, for every hostname |
+
+`purser access` prints the reusable policies and their ids.
 
 Each connector registers as Unavailable rather than failing when its
 credentials are absent, so a partial config is safe — `--to` a service with no

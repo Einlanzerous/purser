@@ -32,7 +32,11 @@ reference to `refuseContested` (removed from the code) is reworded in the prune-
   service meant to be gated reachable *ungated*, which is self-concealing in a
   way the 502 isn't. A **bookmark** Access app is deliberately not a
   prerequisite: it is a launcher tile in front of a service with its own login,
-  so its absence costs an icon, not a gate. Blocking withholds changes, never the
+  so a tile that fails to write costs an icon, not a gate. That holds only while
+  the Access step is *settled*. `refused`, `unknown` and `unavailable` hold DNS
+  and every prune for all shapes (`accessUnsettled`, SERV-509): nobody has
+  established what is in front of the hostname, and repointing a record could
+  take it out from behind its gate. Blocking withholds changes, never the
   report — an already-correct record is already published, and an `adopt` writes
   a row without touching the edge.
 - **An already-correct resource is adopted, not recreated.** Upstream matching
@@ -142,7 +146,7 @@ reference to `refuseContested` (removed from the code) is reworded in the prune-
   revoked-not-recorded lie reached through a read rather than a write.
 - **`--prune` is the orphan's command, and it is a *second* flag on purpose**
   (PRSR-46). An orphan is a resource at a hostname the spec is keeping up — a
-  service that was `--access gated` and is now `--access none` — so
+  service that was tunnelled and is now direct, whose ingress route is left — so
   `teardown-service` is the wrong tool twice over: it removes everything at the
   hostname, and it works from rows and has no spec, which is the only thing that
   can tell an orphan from a resource. `Ensure` can, so the command lives there.
@@ -190,9 +194,9 @@ reference to `refuseContested` (removed from the code) is reworded in the prune-
   whole run.** `Ensure` builds its record map from
   `ServiceResourcesForHostname`, which is keyed on hostname alone, so without a
   check every active row there is a prune candidate whatever service it is
-  recorded to — and a spec naming `--access none` would delete *another*
-  service's Access application, leave its hostname resolving, and mark the row
-  removed so nothing mentions it again. That is the hole `checkOwnership` refuses
+  recorded to — and a direct spec would delete *another* service's ingress
+  route, take its hostname down, and mark the row removed so nothing mentions it
+  again. That is the hole `checkOwnership` refuses
   on for a teardown, reached through the additive command. It reuses that
   sentinel (`ErrHostnameNotThisService`, 409 over HTTP), so one rule is stated
   once and both surfaces answer the same way.
@@ -228,9 +232,9 @@ reference to `refuseContested` (removed from the code) is reworded in the prune-
   and never consulted `service_key`. When upstream already matched, the
   mismatch was the deliberate reassignment adopt. When it did not, the same
   mismatch was an `update`, and `--apply` wrote one service's spec onto
-  another's resources — a `--access bookmark` spec against somebody's *gated*
-  application strips its policies and leaves it resolving, which is a service
-  admitting everyone with nothing anywhere reporting it. The plan did say
+  another's resources — then, a `--access bookmark` spec against somebody's
+  *gated* application stripped its policies and left it resolving (SERV-509 now
+  refuses that change on its own). The plan did say
   `update`, which on a service you meant to update is not a line that invites
   suspicion: PRSR-41's lesson, met from the other side.
   So `checkSpecOwnership` asks the teardown's question one command over, and
@@ -267,10 +271,39 @@ reference to `refuseContested` (removed from the code) is reworded in the prune-
   plan whose only work is a row moving must not say "nothing to do" over it.
   **The guard is keyed on rows**, so a hostname Purser has *never* recorded is
   not guarded by it: `findApp` still selects whatever whole-host application
-  serves the name and a bookmark spec still converts it, reported as `update`.
-  The plan naming the application is the whole defence there, as it is for any
-  hand-made resource this axis meets — the row is what makes ownership
-  checkable, and only Purser writes rows.
+  serves the name. What it may then do to it is bounded by the audience rules
+  below, and the plan naming the application is the rest of the defence, as it
+  is for any hand-made resource this axis meets — the row is what makes
+  ownership checkable, and only Purser writes rows.
+- **Who may reach a hostname is set when the application is created, and
+  `provision-service` never changes it** (SERV-509). The default is `self`,
+  applied in `Normalized` so the CLI and HTTP cannot differ: forgetting a flag
+  must produce the narrowest gate. Against an existing application the step is
+  `ok`/`update` only when type and audience are what the spec asks for, and
+  `refused` otherwise — a members app re-run with no `--access` is refused, not
+  narrowed, and an owner-only one asked for `gated` is refused, not widened.
+  `check` runs on the plan and again on `Ensure`'s own read. `none` is read too
+  (`noAccessStep`): it is refused while the hostname has an application, with or
+  without `--prune`, and while the application Purser recorded still exists
+  anywhere. `provision-service` never deletes an application; `teardown-service`
+  does. A created gate that does not read back as asked is a failed step, which
+  holds DNS.
+- **An audience is decided by allow-list, never by what looks wrong**
+  (`audience.go`). Owner only: `self_hosted`, one hostname, exactly one policy,
+  its id the verified owner policy's. Members: the same with the members
+  policy, or the private copy earlier releases wrote (`reusable: false`,
+  `allow`, one include naming the members group, nothing in require or
+  exclude). Everything else is `custom` or `unreadable`. The two shared ids are
+  used only after `verifyPolicies` has read the policies: both pass or neither
+  is used, because swapped or equal ids are one mistake about two settings.
+- **The lock list fails closed.** `spinup.LockList`'s zero value, and every
+  value parsed from an unset, blank or malformed `PURSER_OWNER_ONLY_HOSTS`,
+  permits only `self`. One bad entry discards the whole list. It is a finding,
+  never a boot failure, and a forbidden shape publishes nothing: no
+  application, no ingress route, no record.
+- **A `direct` record is unproxied, so its Access application gates nothing.**
+  Owner-only protection needs the tunnel. This predates SERV-509; do not read a
+  `self` step on a direct spec as a gate.
 - **DETAIL describes the resource; ACTION carries the verb.** The prune line
   first read "… — removing it (app-77e1 …)", which is fine under `prune` and a
   lie under every other status the path produces, since `pruneOne` leaves Detail
@@ -454,16 +487,12 @@ reference to `refuseContested` (removed from the code) is reworded in the prune-
   logo would delete the rule that gates the service, which then stays up, keeps
   resolving, and admits everyone. Only spec-owned keys are written and only
   `id`/`uid`/`aud`/`created_at`/`updated_at` are stripped.
-  **`policies` is appended to, never assigned** — that was the same bug by a
-  second route, and worse for being invisible: an app already admitting the
-  members group reports only its rotted logo as drift, so the plan says "fix a
-  logo" while the apply deletes whoever else was allowed (a service token for an
-  uptime monitor, a second group). The spec says this service is gated by the
-  members group; it does not say the group is the only thing that may reach it,
-  and the difference is somebody else's access. A policy list that cannot be
-  read — Cloudflare is documented to return bare references for apps whose
-  policies are managed separately — is left untouched and reported as a note,
-  for the same reason an unfetchable logo is.
+  **`policies` is carried back exactly as read** (SERV-509). `desiredApp` writes
+  `name`, `logo_url` and `app_launcher_visible` on an update and nothing that
+  decides who gets in; `check` has already established that type and audience
+  are what the spec asks for. (Earlier releases appended a private members
+  policy here; before that they assigned the list, which deleted whoever else
+  was allowed.)
   **A policy's `id` is the load-bearing field, and which half of the body counts
   depends on `reusable`** (PRSR-40, measured 2026-08-26 on a disposable app and a
   disposable reusable policy shared by two disposable apps). A `reusable: true`
@@ -471,27 +500,18 @@ reference to `refuseContested` (removed from the code) is reworded in the prune-
   ignores everything else. The probe sent one back with `name` rewritten and
   `decision` flipped to `deny`; the write returned 200 echoing the policy's real
   name and decision, the standalone policy's `updated_at` did not move, and the
-  second app sharing it was untouched. So echoing the estate's `Standard` policy
-  back cannot edit the gate on the six services that share it — the outcome
-  PRSR-40 was filed to rule out is structurally impossible. The corollary is the
-  thing to protect: **strip a policy's `id` and it stops being a reference**, so
-  the app gets gated by a fresh private copy that no longer tracks the shared
-  group, with nothing erroring and the plan still saying "fix a logo". The lever
-  is `livePolicies` and the append through it — *not* `serverOwned`, which
-  already lists `id` and is applied only to the top-level application map,
-  never walking into the policy objects inside it. What invites the mistake is
-  symmetry: a carried policy really does arrive with server-assigned
-  `created_at`, `updated_at` and `uid`, so the obvious tidy-up is a policy-level
-  strip modelled on `serverOwned`, and `id` goes in with them because at the
-  callsite it looks like the same kind of field.
-  `TestEnsure_AReusablePolicyIsCarriedByReferenceNotRewritten` is the guard, and
-  it pins the pre-existing policy **by id** on both arms: counting the list is
-  not enough, since a body holding only `membersPolicy` satisfies a count and is
-  precisely the assign-instead-of-append failure.
+  second app sharing it was untouched. So a logo fix cannot edit a shared gate,
+  and a create attaches one as `{"id": …, "precedence": 1}` with no body to
+  honour. The corollary is the thing to protect: **strip a policy's `id` and it
+  stops being a reference**. `serverOwned` is applied only to the top-level
+  application map and must never walk into the policy objects inside it;
+  `TestEnsure_UpdateCarriesThePolicyListThroughUntouched` and
+  `TestOwner_DefaultCreatesOnlyAReferenceToTheOwnerPolicy` guard both sides.
   A `reusable: false` policy is the opposite — its body **is** honoured (the same
-  probe flipped one to `deny` and the read-back confirmed it), so a gated update
-  is a real write of that policy's content, safe only because `Ensure` takes its
-  own fresh read immediately before building the body.
+  probe flipped one to `deny` and the read-back confirmed it), so updating an app
+  that carries a private copy is a real write of that policy's content, safe
+  only because `Ensure` takes its own fresh read immediately before building the
+  body.
 - **An application that serves a *path* is not that hostname's application**
   (PRSR-41). `domainHost` strips the path on purpose, so a bookmark's
   `https://argosy…/` compares equal to a self_hosted app's bare hostname — right
@@ -534,7 +554,7 @@ reference to `refuseContested` (removed from the code) is reworded in the prune-
   `domain: H` and destinations `[H, H/admin]` really does front the whole host,
   so calling it somebody else's reports `create` and `--apply` stands up a
   **second** whole-host application while the real one sits untouched and
-  unrecorded — the duplicate `listApps` exists to prevent. "Access prefers the
+  unrecorded — the duplicate `listAll` exists to prevent. "Access prefers the
   more specific path" does not rescue that: it only helps when the loser is
   narrower, and there both are hostname-wide.
   Pooling the lists inverts the answer in exactly the state the third field was
@@ -555,12 +575,16 @@ reference to `refuseContested` (removed from the code) is reworded in the prune-
   field wins, which is what makes it an answer rather than a deferral, and
   `findApp` checks it before counting candidates — an application nobody can
   classify is exactly the one that might or might not belong in that count.
-  **Selection is still on `domain`, deliberately.** `appsOn` picks candidates by
-  it, so the three-field rule can disqualify an application and never discover
-  one. `domain` is the only one of the three that every application has — a
-  bookmark carries neither list — so one filter serves both shapes only by
-  reading it, and it is what Cloudflare's dashboard shows the application as
-  being about. The other two are a safety check on a candidate, not a wider net.
+  **Discovery reads all three fields too** (SERV-509, `relate`). Selecting on
+  `domain` alone let an application that lists this hostname among its *extra*
+  ones read as absent, so a create landed a second application over somebody's
+  gate. Only a whole-host `domain` match is this hostname's **own**
+  application; one for another hostname that covers it whole (listed, or a
+  wildcard with no own app) is `refused` and nothing is created; a path or a
+  wildcard beside an own app is named in the step's detail. A bookmark gates
+  nothing, so it covers nothing beyond its own `domain`. And an unread list is
+  never an empty one: `listAll` fails on a null list, a null entry, a count it
+  did not reach, or more pages than it will read.
   **A third answer means every consumer has to decide about it.**
   `servesWholeHost` returns `hostWhole` / `hostPath` / `hostAmbiguous`, and the
   two callers want opposite things from the last one. `findApp` refuses, because

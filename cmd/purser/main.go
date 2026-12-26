@@ -11,6 +11,7 @@
 //	purser offboard --email …   # revoke access; previews unless --apply
 //	purser provision-service --service … --hostname …  # stand up a service's edge
 //	purser teardown-service --service … --hostname …   # take it down; previews unless --apply
+//	purser access               # who may reach each Access app; reads only
 //	purser person add --name … --email …  # record someone; provisions nothing
 //	purser person list          # the roster: who has what, from local records
 //	purser person show --email … # one person in full, from local records
@@ -67,6 +68,8 @@ func main() {
 		runProvisionService(args)
 	case "teardown-service":
 		runTeardownService(args)
+	case "access":
+		runAccess(args)
 	case "person":
 		runPerson(args)
 	case "audit":
@@ -79,7 +82,7 @@ func main() {
 		fmt.Println(version.Get().Version)
 	default:
 		fmt.Fprintf(os.Stderr, "purser: unknown command %q\n", cmd)
-		fmt.Fprintln(os.Stderr, "commands: serve, invite, offboard, provision-service, teardown-service, person, audit, reconcile, migrate, version")
+		fmt.Fprintln(os.Stderr, "commands: serve, invite, offboard, provision-service, teardown-service, access, person, audit, reconcile, migrate, version")
 		os.Exit(2)
 	}
 }
@@ -159,7 +162,8 @@ func setup(ctx context.Context) (*app, error) {
 		invite.WithBundles(bundleSet(cfg)),
 		invite.WithLauncher(cfg.Cloudflare.LauncherURL()),
 	)
-	spin := spinup.New(st, spinupRegistry(cfg), spinup.WithTunnels(tunnelSet(cfg)))
+	spin := spinup.New(st, spinupRegistry(cfg), spinup.WithTunnels(tunnelSet(cfg)),
+		spinup.WithLockList(spinup.ParseLockList(cfg.OwnerOnlyHosts)))
 	return &app{cfg: cfg, store: st, svc: svc, spin: spin, cleanup: pool.Close}, nil
 }
 
@@ -184,18 +188,25 @@ func spinupRegistry(cfg config.Config) *spinup.Registry {
 			APIToken: cfg.Cloudflare.APIToken,
 			ZoneID:   cfg.Cloudflare.ZoneID,
 		}),
-		cloudflare.NewAccess(cloudflare.AccessConfig{
-			APIToken:  cfg.Cloudflare.APIToken,
-			AccountID: cfg.Cloudflare.AccountID,
-			GroupID:   cfg.Cloudflare.GroupID,
-			GroupName: cfg.Cloudflare.GroupName,
-			Logos:     placardResolver(cfg),
-		}),
+		cloudflare.NewAccess(accessConfig(cfg)),
 		cloudflare.NewTunnel(cloudflare.TunnelConfig{
 			APIToken:  cfg.Cloudflare.APIToken,
 			AccountID: cfg.Cloudflare.AccountID,
 		}),
 	)
+}
+
+// accessConfig is shared by the spin-up step and `purser access`, so the two
+// cannot read the account with different settings.
+func accessConfig(cfg config.Config) cloudflare.AccessConfig {
+	return cloudflare.AccessConfig{
+		APIToken:        cfg.Cloudflare.APIToken,
+		AccountID:       cfg.Cloudflare.AccountID,
+		GroupID:         cfg.Cloudflare.GroupID,
+		SelfPolicyID:    cfg.Cloudflare.SelfPolicyID,
+		MembersPolicyID: cfg.Cloudflare.MembersPolicyID,
+		Logos:           placardResolver(cfg),
+	}
 }
 
 // tunnelSet maps the spec-facing tunnel refs to the ids they stand for, so

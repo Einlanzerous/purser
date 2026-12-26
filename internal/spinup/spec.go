@@ -51,8 +51,13 @@ const (
 type AccessShape string
 
 const (
-	// AccessGated — a `self_hosted` application plus a policy allowing the
-	// shared members group. The gate itself.
+	// AccessSelf — a `self_hosted` application carrying only the shared
+	// owner-only policy, by reference. The default for a spec that names no
+	// shape, so nobody but the owner gets in unless that was asked for
+	// (SERV-509).
+	AccessSelf AccessShape = "self"
+	// AccessGated — a `self_hosted` application carrying only the shared
+	// members policy, by reference. The gate members pass.
 	AccessGated AccessShape = "gated"
 	// AccessBookmark — a `bookmark` application: a launcher tile in front of a
 	// service that holds its own login, with no policy.
@@ -252,6 +257,12 @@ func (s ServiceSpec) Normalized() ServiceSpec {
 	// Trimmed like the other refs above, and defaulted here rather than at each
 	// surface so the CLI and the HTTP API cannot disagree about what an omitted
 	// logo means.
+	// The default is the narrowest audience there is, applied here for the
+	// reason the logo's is: the CLI and the HTTP API cannot disagree about what
+	// leaving it out means.
+	if s.Access == "" {
+		s.Access = AccessSelf
+	}
 	if s.Logo = LogoRef(strings.TrimSpace(string(s.Logo))); s.Logo == "" {
 		s.Logo = LogoPlacard
 	}
@@ -327,11 +338,9 @@ func (s ServiceSpec) Validate() (ServiceSpec, error) {
 		return s, fmt.Errorf("spinup: unknown mode %q (want %s or %s)", s.Mode, ModeTunnelled, ModeDirect)
 	}
 	switch s.Access {
-	case AccessGated, AccessBookmark, AccessNone:
-	case "":
-		return s, fmt.Errorf("spinup: access shape is required (%s, %s or %s)", AccessGated, AccessBookmark, AccessNone)
+	case AccessSelf, AccessGated, AccessBookmark, AccessNone:
 	default:
-		return s, fmt.Errorf("spinup: unknown access shape %q (want %s, %s or %s)", s.Access, AccessGated, AccessBookmark, AccessNone)
+		return s, fmt.Errorf("spinup: unknown access shape %q (want %s, %s, %s or %s)", s.Access, AccessSelf, AccessGated, AccessBookmark, AccessNone)
 	}
 	if err := validUpstream(s.Mode, s.Upstream); err != nil {
 		return s, err
@@ -469,14 +478,18 @@ func (s ServiceSpec) skipReason(kind model.ResourceKind) string {
 // Only DNS has prerequisites, because DNS is the step that makes the hostname
 // live:
 //
-//   - A gated service must have its Access application first. Publishing the
+//   - A `self` or `gated` service must have its Access application first. Publishing the
 //     record while that step is unresolved is the ungated-exposure window
 //     KindOrder exists to prevent — and unlike the 502 below, it is not
 //     self-announcing: the service works, it just lets everyone in.
 //   - A tunnelled service must have its ingress route first, or the hostname
 //     resolves to a tunnel that will not serve it.
 //
-// A *bookmark* Access app is deliberately not a prerequisite. It is a launcher
+// This is the half a spec can answer alone. A step that was refused, unread or
+// unavailable holds DNS back for every shape (see accessUnsettled); what a
+// *bookmark* is spared is only a failed write of its tile.
+//
+// A *bookmark* Access app is deliberately not a prerequisite here. It is a launcher
 // tile in front of a service that holds its own login, so its absence costs an
 // icon, not a gate — blocking a working service's DNS over a missing tile would
 // be the wrong trade, and this is the distinction that makes AccessShape worth
@@ -489,7 +502,7 @@ func (s ServiceSpec) dependsOn(kind model.ResourceKind) []model.ResourceKind {
 	if s.Mode == ModeTunnelled {
 		deps = append(deps, model.ResourceTunnelRoute)
 	}
-	if s.Access == AccessGated {
+	if s.Access == AccessSelf || s.Access == AccessGated {
 		deps = append(deps, model.ResourceAccessApp)
 	}
 	return deps

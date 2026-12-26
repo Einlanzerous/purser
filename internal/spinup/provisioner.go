@@ -64,6 +64,11 @@ type Target struct {
 	// makes "the record points at the tunnel the route went into" structural
 	// rather than a thing two connectors each remember to do.
 	TunnelID string
+	// RecordedID is the upstream id Purser has recorded for the step being
+	// inspected. Set only for the Access step of an `--access none` run, which
+	// must know that the application it once created is really gone, under this
+	// hostname or any other, before the record of it is cleared.
+	RecordedID string
 }
 
 // State is what Inspect found upstream. It carries no secret and no side

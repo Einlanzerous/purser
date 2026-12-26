@@ -76,7 +76,7 @@ func TestPrune_WithoutTheFlagAnOrphanIsStillUntouched(t *testing.T) {
 	st := widerRows(t)
 	route := &fakeProv{kind: model.ResourceTunnelRoute}
 	app := &fakeProv{kind: model.ResourceAccessApp}
-	svc := New(st, NewRegistry(route, app, dnsInPlace()))
+	svc := newTestService(st, NewRegistry(route, app, dnsInPlace()))
 
 	res, err := svc.Ensure(context.Background(), pruneReq(t, true, false))
 	if err != nil {
@@ -110,7 +110,7 @@ func TestPrune_NeedsApplyToRemoveAnything(t *testing.T) {
 	st := widerRows(t)
 	route := &fakeProv{kind: model.ResourceTunnelRoute}
 	app := &fakeProv{kind: model.ResourceAccessApp}
-	svc := New(st, NewRegistry(route, app, dnsInPlace()))
+	svc := newTestService(st, NewRegistry(route, app, dnsInPlace()))
 
 	res, err := svc.Ensure(context.Background(), pruneReq(t, false, true))
 	if err != nil {
@@ -141,8 +141,8 @@ func TestPrune_NeedsApplyToRemoveAnything(t *testing.T) {
 func TestPrune_ApplyRemovesAndMarksTheRow(t *testing.T) {
 	st := widerRows(t)
 	route := &fakeProv{kind: model.ResourceTunnelRoute, removed: Removal{Detail: "removed 1 rule"}}
-	app := &fakeProv{kind: model.ResourceAccessApp, removed: Removal{Detail: "deleted app-1"}}
-	svc := New(st, NewRegistry(route, app, dnsInPlace()))
+	app := &fakeProv{kind: model.ResourceAccessApp}
+	svc := newTestService(st, NewRegistry(route, app, dnsInPlace()))
 
 	res, err := svc.Ensure(context.Background(), pruneReq(t, true, true))
 	if err != nil {
@@ -157,8 +157,16 @@ func TestPrune_ApplyRemovesAndMarksTheRow(t *testing.T) {
 			t.Errorf("%s row is %q after a successful prune", k, got)
 		}
 	}
-	// The detail is what happened, not what was recorded.
-	if got := findingFor(t, res, model.ResourceAccessApp).Detail; got != "deleted app-1" {
+	// The detail is what happened, not what was recorded. An application is
+	// never deleted from here (SERV-509): its line only ever clears a record of
+	// one that is already gone.
+	if got := findingFor(t, res, model.ResourceAccessApp).Detail; !strings.Contains(got, "deleting nothing") {
+		t.Errorf("detail %q", got)
+	}
+	if app.teardowns != 0 {
+		t.Errorf("provision-service deleted an Access application (%d teardowns)", app.teardowns)
+	}
+	if got := findingFor(t, res, model.ResourceTunnelRoute).Detail; got != "removed 1 rule" {
 		t.Errorf("detail %q", got)
 	}
 	// The DNS step is untouched by any of this — the hostname stays up, which is
@@ -196,7 +204,7 @@ func TestPrune_RunsAfterTheAdditivePass(t *testing.T) {
 	route := &orderedProv{fakeProv: fakeProv{kind: model.ResourceTunnelRoute}, log: &order}
 	app := &orderedProv{fakeProv: fakeProv{kind: model.ResourceAccessApp}, log: &order}
 
-	res, err := New(st, NewRegistry(dns, route, app)).Ensure(context.Background(), pruneReq(t, true, true))
+	res, err := newTestService(st, NewRegistry(dns, route, app)).Ensure(context.Background(), pruneReq(t, true, true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +213,7 @@ func TestPrune_RunsAfterTheAdditivePass(t *testing.T) {
 	}
 	// The DNS write must precede every removal. Anything else leaves a window
 	// where the record still points at a tunnel whose route has already gone.
-	want := []string{"ensure:dns_record", "teardown:access_app", "teardown:tunnel_route"}
+	want := []string{"ensure:dns_record", "teardown:tunnel_route"}
 	if strings.Join(order, " ") != strings.Join(want, " ") {
 		t.Errorf("call order %v,\nwant %v — the additive pass completes before anything is removed", order, want)
 	}
@@ -224,7 +232,7 @@ func TestPrune_HeldBackWhenTheAdditivePassDidNotLand(t *testing.T) {
 	app := &fakeProv{kind: model.ResourceAccessApp}
 	dns := &fakeProv{kind: model.ResourceDNSRecord, ensureErr: errors.New("cloudflare: 500")}
 
-	res, err := New(st, NewRegistry(route, app, dns)).Ensure(context.Background(), pruneReq(t, true, true))
+	res, err := newTestService(st, NewRegistry(route, app, dns)).Ensure(context.Background(), pruneReq(t, true, true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +267,7 @@ func TestPrune_HeldBackWhenTheAdditivePassDidNotLand(t *testing.T) {
 func TestPrune_AnAlreadyCorrectEdgeDoesNotBlockIt(t *testing.T) {
 	st := widerRows(t)
 	route := &fakeProv{kind: model.ResourceTunnelRoute}
-	svc := New(st, NewRegistry(route,
+	svc := newTestService(st, NewRegistry(route,
 		&fakeProv{kind: model.ResourceAccessApp},
 		dnsInPlace()))
 
@@ -281,23 +289,23 @@ func TestPrune_AnAlreadyCorrectEdgeDoesNotBlockIt(t *testing.T) {
 // unhappy path leaves the row active so the next run retries.
 func TestPrune_AFailedRemovalLeavesTheRowActive(t *testing.T) {
 	for name, prov := range map[string]*fakeProv{
-		"failed":      {kind: model.ResourceAccessApp, teardownErr: errors.New("cloudflare: 500")},
-		"refused":     {kind: model.ResourceAccessApp, teardownErr: fmt.Errorf("%w: bad document", ErrRefused)},
-		"unavailable": {kind: model.ResourceAccessApp, teardownErr: fmt.Errorf("%w: no token", ErrUnavailable)},
+		"failed":      {kind: model.ResourceTunnelRoute, teardownErr: errors.New("cloudflare: 500")},
+		"refused":     {kind: model.ResourceTunnelRoute, teardownErr: fmt.Errorf("%w: bad document", ErrRefused)},
+		"unavailable": {kind: model.ResourceTunnelRoute, teardownErr: fmt.Errorf("%w: no token", ErrUnavailable)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			st := widerRows(t)
-			res, err := New(st, NewRegistry(&fakeProv{kind: model.ResourceTunnelRoute}, prov,
+			res, err := newTestService(st, NewRegistry(&fakeProv{kind: model.ResourceAccessApp}, prov,
 				dnsInPlace())).
 				Ensure(context.Background(), pruneReq(t, true, true))
 			if err != nil {
 				t.Fatal(err)
 			}
-			f := findingFor(t, res, model.ResourceAccessApp)
+			f := findingFor(t, res, model.ResourceTunnelRoute)
 			if f.Applied {
 				t.Error("a failed prune reports Applied")
 			}
-			if got := st.rows[key(teardownHost, model.ResourceAccessApp)].Status; got != model.ResourceActive {
+			if got := st.rows[key(teardownHost, model.ResourceTunnelRoute)].Status; got != model.ResourceActive {
 				t.Errorf("row is %q; a removal that didn't happen must never be recorded as one", got)
 			}
 			if len(res.NeedsAttention()) == 0 {
@@ -313,7 +321,7 @@ func TestPrune_AFailedRemovalLeavesTheRowActive(t *testing.T) {
 func TestPrune_RemovedButNotRecordedIsItsOwnStatus(t *testing.T) {
 	st := widerRows(t)
 	st.failRemove = errors.New("store: connection reset")
-	res, err := New(st, NewRegistry(
+	res, err := newTestService(st, NewRegistry(
 		&fakeProv{kind: model.ResourceTunnelRoute},
 		&fakeProv{kind: model.ResourceAccessApp},
 		dnsInPlace())).
@@ -345,7 +353,7 @@ func TestPrune_AnUnconfiguredProvisionerReadsTheSameBothWays(t *testing.T) {
 			st := widerRows(t)
 			app := &refuser{fakeProv: fakeProv{kind: model.ResourceAccessApp},
 				err: fmt.Errorf("%w: set PURSER_CF_API_TOKEN", ErrUnavailable)}
-			res, err := New(st, NewRegistry(&fakeProv{kind: model.ResourceTunnelRoute}, app,
+			res, err := newTestService(st, NewRegistry(&fakeProv{kind: model.ResourceTunnelRoute}, app,
 				dnsInPlace())).
 				Ensure(context.Background(), pruneReq(t, apply, true))
 			if err != nil {
@@ -369,7 +377,7 @@ func TestPrune_AnUnconfiguredProvisionerReadsTheSameBothWays(t *testing.T) {
 // never silence: it is still there, and the row still says so.
 func TestPrune_AnUnregisteredKindIsUnavailable(t *testing.T) {
 	st := widerRows(t)
-	res, err := New(st, NewRegistry(dnsInPlace())).
+	res, err := newTestService(st, NewRegistry(dnsInPlace())).
 		Ensure(context.Background(), pruneReq(t, true, true))
 	if err != nil {
 		t.Fatal(err)
@@ -386,7 +394,7 @@ func TestPrune_AnUnregisteredKindIsUnavailable(t *testing.T) {
 // carry the id — there is no upstream read on this path to describe.
 func TestPrune_ThePlanNamesWhatItWillRemove(t *testing.T) {
 	st := widerRows(t)
-	res, err := New(st, NewRegistry(
+	res, err := newTestService(st, NewRegistry(
 		&fakeProv{kind: model.ResourceTunnelRoute},
 		&fakeProv{kind: model.ResourceAccessApp},
 		dnsInPlace())).
@@ -422,7 +430,7 @@ func TestPrune_ADeclinedPruneDoesNotStillReadAsARemoval(t *testing.T) {
 	st := widerRows(t)
 	app := &refuser{fakeProv: fakeProv{kind: model.ResourceAccessApp},
 		err: fmt.Errorf("%w: set PURSER_CF_API_TOKEN", ErrUnavailable)}
-	res, err := New(st, NewRegistry(&fakeProv{kind: model.ResourceTunnelRoute}, app, dnsInPlace())).
+	res, err := newTestService(st, NewRegistry(&fakeProv{kind: model.ResourceTunnelRoute}, app, dnsInPlace())).
 		Ensure(context.Background(), pruneReq(t, false, true))
 	if err != nil {
 		t.Fatal(err)
@@ -476,7 +484,7 @@ func TestPrune_RefusesAHostnameHoldingAnotherServicesResource(t *testing.T) {
 	}
 	route := &fakeProv{kind: model.ResourceTunnelRoute}
 	app := &fakeProv{kind: model.ResourceAccessApp}
-	svc := New(st, NewRegistry(route, app, dns))
+	svc := newTestService(st, NewRegistry(route, app, dns))
 
 	_, err = svc.Ensure(context.Background(), Request{Spec: spec, Apply: true, Prune: true})
 	if !errors.Is(err, ErrHostnameNotThisService) {
@@ -529,7 +537,7 @@ func TestPrune_AnotherServicesRowRefusesWithoutTheFlagToo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := New(st, NewRegistry(&fakeProv{kind: model.ResourceTunnelRoute},
+	svc := newTestService(st, NewRegistry(&fakeProv{kind: model.ResourceTunnelRoute},
 		&fakeProv{kind: model.ResourceAccessApp}, dnsInPlace()))
 
 	if _, err := svc.Ensure(context.Background(), Request{Spec: spec, Apply: true}); !errors.Is(err, ErrHostnameNotThisService) {
@@ -553,7 +561,7 @@ func TestPrune_TouchesOnlyWhatTheSpecNoLongerCallsFor(t *testing.T) {
 	st := widerRows(t)
 	route := &fakeProv{kind: model.ResourceTunnelRoute}
 	app := &fakeProv{kind: model.ResourceAccessApp}
-	svc := New(st, NewRegistry(route, app, dnsInPlace()),
+	svc := newTestService(st, NewRegistry(route, app, dnsInPlace()),
 		WithTunnels(prodTunnels()))
 
 	res, err := svc.Ensure(context.Background(), Request{Spec: tunnelledSpec(), Apply: true, Prune: true})

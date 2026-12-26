@@ -158,7 +158,9 @@ The tree is the directory tour. Only the rules the tree does not show:
   `TeardownOrder()` is derived from it, never a second list. `dependsOn` /
   `teardownDependsOn` hold DNS (`blocked`) when a prerequisite did not land,
   because publishing before the gate exists exposes a service ungated.
-  A bookmark Access app is not a DNS prerequisite going up.
+  A bookmark Access app is not a DNS prerequisite going up, but an Access step
+  that is `refused`, `unknown` or `unavailable` holds DNS (and prunes) for every
+  shape.
 - **The teardown preview must not promise what `--apply` refuses.**
   `spinup.TeardownChecker` / `CanTeardown` is the twin of `RevokeChecker`: it
   answers from capability and config alone, contacts nothing, asks about the
@@ -200,14 +202,31 @@ The tree is the directory tour. Only the rules the tree does not show:
   behind > 0` is refused, not read as success.
 - **The tunnel is a spec field.** `TunnelSet` resolves it once per run; `dev`
   refuses (`ErrTunnelUnconfigured`, a 400), never falls back to prod.
-- **An Access app is updated by merge, never rebuilt.** It is held as a map,
-  `policies` is appended to never assigned, and a policy's `id` is never
-  stripped (a `reusable` policy is a reference). Anything else deletes the gate
-  or somebody else's access.
-- **`findApp` selects exactly one whole-host app (`servesWholeHost`).** A
-  path-scoped app, such as the `bypass` webhook one, is not that hostname's app.
-  Ambiguity is `ErrRefused`, and `confirmGone` treats ambiguous as an error,
-  never as absent; it asks about the id, then the hostname, and needs both. Selection stays on `domain`.
+- **Who may reach a hostname is set at creation and never changed by
+  `provision-service`** (SERV-509). An omitted access is `self` (owner only),
+  defaulted in `Normalized`. An existing app whose type or audience differs from
+  the spec is `ErrRefused`, `none` is refused while the hostname has an app, and
+  `provision-service` never deletes an Access app (its prune only clears a row
+  whose app is gone).
+- **Audiences are decided by allow-list** (`audienceOf`): owner only is
+  `self_hosted`, one hostname, exactly one policy, the owner id. Anything not
+  recognised is `custom` or `unreadable`, never owner only. A shared policy id
+  is used only after `verifyPolicies` checked the policy it names.
+- **`PURSER_OWNER_ONLY_HOSTS` fails closed.** Unset, blank or malformed means
+  only `self` anywhere (`spinup.LockList`, zero value included). Purser still
+  starts.
+- **An Access app is updated by merge, never rebuilt.** It is held as a map and
+  only `name`, `logo_url` and `app_launcher_visible` are written; `policies`
+  goes back exactly as read, `id` included (a `reusable` policy is a reference).
+  A shared policy is attached as `{"id": …}` and never edited. Anything else
+  deletes the gate or somebody else's access.
+- **`findApp` looks under every hostname an app lists** (`relate`: `domain`,
+  `self_hosted_domains`, `destinations`). Only a whole-host `domain` match is
+  the hostname's own app; a path-scoped one, such as the `bypass` webhook one,
+  is not. An app for another hostname covering this one whole, several, or
+  ambiguity is `ErrRefused`. `listAll` fails on a null or partial list, so an
+  unread list is never "no app". `confirmGone` treats ambiguous as an error,
+  never as absent; it asks about the id, then the hostname, and needs both.
 - **Absence is spelled per product and decided by code.** `dnsRecordNotFound`
   (81044) lives in `dns.go`; a bare 404 is not absence; add a code only after
   observing it. The Access teardown re-reads rather than trusting 11021.

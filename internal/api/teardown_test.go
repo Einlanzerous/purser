@@ -52,7 +52,7 @@ func teardownServer(t *testing.T, provs ...spinup.ServiceProvisioner) (*httptest
 			&teardownProv{stubProv: stubProv{kind: model.ResourceTunnelRoute}},
 		}
 	}
-	svc := spinup.New(st, spinup.NewRegistry(provs...))
+	svc := newSpinup(st, spinup.NewRegistry(provs...))
 	srv := httptest.NewServer(New(nil, svc, nil, "").Handler())
 	t.Cleanup(srv.Close)
 	return srv, st
@@ -226,7 +226,7 @@ func TestTeardown_AWarningSurvivesTheHTTPPath(t *testing.T) {
 func TestTeardown_NeedsAttentionSeparatesUnconfiguredFromAlreadyClear(t *testing.T) {
 	st := newMemStore()
 	seedRows(st, "interlock", "interlock.zerogravity.industries")
-	svc := spinup.New(st, spinup.NewRegistry(
+	svc := newSpinup(st, spinup.NewRegistry(
 		spinup.NewUnavailable(model.ResourceDNSRecord, "DNS record", "set PURSER_CF_ZONE_ID"),
 		spinup.NewUnavailable(model.ResourceAccessApp, "Access application", "set PURSER_CF_API_TOKEN"),
 		spinup.NewUnavailable(model.ResourceTunnelRoute, "ingress route", "set PURSER_CF_API_TOKEN"),

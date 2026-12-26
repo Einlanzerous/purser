@@ -33,6 +33,12 @@
       - PURSER_CF_ACCOUNT_ID=${PURSER_CF_ACCOUNT_ID:-}
       - PURSER_CF_ACCESS_GROUP_ID=${PURSER_CF_ACCESS_GROUP_ID:-}
       - PURSER_CF_ACCESS_GROUP_NAME=zerogravity-members
+      # Who a spin-up may let in (SERV-509). Unset: `self` and `gated` report
+      # unavailable without their policy id, and without the lock list only
+      # `self` is accepted.
+      - PURSER_CF_ACCESS_SELF_POLICY_ID=${PURSER_CF_ACCESS_SELF_POLICY_ID:-}
+      - PURSER_CF_ACCESS_MEMBERS_POLICY_ID=${PURSER_CF_ACCESS_MEMBERS_POLICY_ID:-}
+      - PURSER_OWNER_ONLY_HOSTS=${PURSER_OWNER_ONLY_HOSTS:-}
       - PURSER_CF_TEAM_DOMAIN=zero-gravity-industries.cloudflareaccess.com
       # Service spin-up coordinates (PRSR-22). Unread until those connectors
       # exist; carried now so the env plumbing lands once. Unset changes nothing.

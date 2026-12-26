@@ -84,7 +84,7 @@ func dnsFinding(t *testing.T, res *spinup.Result) spinup.StepFinding {
 func spinupFor(t *testing.T, z *fakeZone) (*spinup.Service, *memStore) {
 	t.Helper()
 	st := newMemStore()
-	return spinup.New(st, spinup.NewRegistry(dnsFor(t, z))), st
+	return newSpinup(st, spinup.NewRegistry(dnsFor(t, z))), st
 }
 
 // Argosy's shape, and the epic's first honest exercise: a service whose edge
@@ -137,6 +137,7 @@ func TestSpinup_NewHostnamePreviewsThenCreates(t *testing.T) {
 	z := newZone()
 	svc, st := spinupFor(t, z)
 	spec := directTarget("100.64.0.7").Spec
+	spec.Access = spinup.AccessNone // only the DNS provisioner is wired here
 
 	plan, err := svc.Ensure(ctx, spinup.Request{Spec: spec})
 	if err != nil {
@@ -216,7 +217,7 @@ func TestSpinup_AmbiguousNameIsRefusedAndNotActedOn(t *testing.T) {
 func TestSpinup_TunnelledDNSIsBlockedByItsPrerequisites(t *testing.T) {
 	z := newZone()
 	st := newMemStore()
-	svc := spinup.New(st, spinup.NewRegistry(dnsFor(t, z)),
+	svc := newSpinup(st, spinup.NewRegistry(dnsFor(t, z)),
 		spinup.WithTunnels(spinup.TunnelSet{spinup.TunnelProd: testTunnelID}))
 
 	res, err := svc.Ensure(context.Background(), spinup.Request{Spec: tunnelledTarget().Spec, Apply: true})
@@ -253,7 +254,7 @@ func TestSpinup_AFullPageIsUnknownNotRefused(t *testing.T) {
 	defer srv.Close()
 
 	st := newMemStore()
-	svc := spinup.New(st, spinup.NewRegistry(
+	svc := newSpinup(st, spinup.NewRegistry(
 		newDNSWithBase(t, srv.URL, DNSConfig{APIToken: "cf_token", ZoneID: testZoneID}),
 	))
 	res, err := svc.Ensure(context.Background(), spinup.Request{Spec: directTarget("100.64.0.7").Spec, Apply: true})

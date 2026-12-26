@@ -21,11 +21,16 @@ package cloudflare
 // A live audit of the launcher (2026-08-15) found both shapes in use, and they
 // are different objects rather than one object with a flag:
 //
-//   - AccessGated    → type "self_hosted" plus a policy allowing the shared
-//     members group. The gate itself. `domain` is a bare hostname.
+//   - AccessSelf and AccessGated → type "self_hosted" plus one shared policy,
+//     attached by id: owner-only or members (SERV-509). The gate itself.
+//     `domain` is a bare hostname.
 //   - AccessBookmark → type "bookmark", no policy: a launcher tile in front of a
 //     service holding its own login. `domain` is a full URL,
 //     scheme included.
+//
+// Who may reach an application is set when it is created and never changed
+// here. An existing application whose audience or type is not what the spec
+// asks for is refused (audience.go says how an audience is read).
 //
 // That `domain` asymmetry is real and observed, not a guess, and it is why
 // matching an existing app to a spec compares the *host* rather than the string.
@@ -118,13 +123,14 @@ type AccessConfig struct {
 	// AccountID is the Cloudflare account the applications live in. It is also
 	// what gets recorded as the resource row's parent_id.
 	AccountID string
-	// GroupID is the shared members Access group a gated application's policy
-	// allows. Required only for AccessGated: a bookmark has no policy, so a
-	// deployment that never stands up a gated service does not need it.
+	// GroupID is the shared members Access group. A gated spec needs it: the
+	// members policy is checked against it, and the private copy of that rule
+	// on older apps is recognised by it.
 	GroupID string
-	// GroupName is a human label for the plan, e.g. "zerogravity-members". It is
-	// never sent upstream — the policy references the group by id.
-	GroupName string
+	// SelfPolicyID and MembersPolicyID are the two reusable Access policies a
+	// gate references. Needed by AccessSelf and AccessGated respectively.
+	SelfPolicyID    string
+	MembersPolicyID string
 
 	// HTTPClient talks to the Cloudflare API.
 	HTTPClient *http.Client
@@ -193,14 +199,11 @@ func (p *AccessProvisioner) DisplayName() string { return "Access application" }
 // available reports whether this provisioner can act on the given spec, from
 // config alone and contacting nothing.
 //
-// The gated case needs a group id and the bookmark case does not, so readiness
-// is a question about the spec rather than a single configured() bool. Getting
-// this wrong in the lenient direction is the expensive one: a gated spec that
-// proceeds without a group would create a `self_hosted` application with **no
-// policy**, and an Access app with no policy is not a half-built gate — it is an
-// app that admits nobody, or worse, depending on account defaults. Refusing up
-// front means the DNS step stays blocked and the hostname never goes live
-// half-gated.
+// Each gate needs the id of the policy it references and a bookmark needs
+// neither, so readiness is a question about the spec rather than a single
+// configured() bool. A gate that proceeded without its policy would create a
+// `self_hosted` application with no policy, so it refuses up front and the DNS
+// step stays blocked.
 func (p *AccessProvisioner) available(spec spinup.ServiceSpec) error {
 	var missing []string
 	if p.cfg.APIToken == "" {
@@ -209,8 +212,18 @@ func (p *AccessProvisioner) available(spec spinup.ServiceSpec) error {
 	if p.cfg.AccountID == "" {
 		missing = append(missing, "PURSER_CF_ACCOUNT_ID")
 	}
-	if spec.Access == spinup.AccessGated && p.cfg.GroupID == "" {
-		missing = append(missing, "PURSER_CF_ACCESS_GROUP_ID (a gated app's policy has to name the members group)")
+	switch spec.Access {
+	case spinup.AccessSelf:
+		if p.cfg.SelfPolicyID == "" {
+			missing = append(missing, selfPolicyVar+" (the owner-only policy a self app references)")
+		}
+	case spinup.AccessGated:
+		if p.cfg.MembersPolicyID == "" {
+			missing = append(missing, membersPolicyVar+" (the members policy a gated app references)")
+		}
+		if p.cfg.GroupID == "" {
+			missing = append(missing, groupVar+" (the members group that policy must name)")
+		}
 	}
 	if len(missing) == 0 {
 		return nil
@@ -219,18 +232,86 @@ func (p *AccessProvisioner) available(spec spinup.ServiceSpec) error {
 		spinup.ErrUnavailable, strings.Join(missing, ", "))
 }
 
+// lookup is one read of the account, sorted into what each application is to a
+// hostname.
+type lookup struct {
+	all []rawApp
+	// own is this hostname's application, or nil.
+	own rawApp
+	// beside are applications that also cover the hostname without being its
+	// own: a path beneath it, or a wildcard over it.
+	beside []rawApp
+}
+
+// check refuses when the application a spec would manage is not the one the
+// spec describes, and returns the policy set the apply needs. It writes nothing.
+func (p *AccessProvisioner) check(ctx context.Context, spec spinup.ServiceSpec, found rawApp) (policySet, error) {
+	var set policySet
+	if isGate(spec.Access) {
+		var err error
+		if set, err = p.verifiedPolicies(ctx); err != nil {
+			return set, err
+		}
+	}
+	if found == nil {
+		return set, nil
+	}
+	return set, admits(found, spec, set)
+}
+
+// admits refuses an existing application whose type or audience differs from
+// the spec. Creating a service sets who may reach it; nothing on this axis
+// changes that afterwards, and nothing turns a gate into a tile or back.
+func admits(app rawApp, spec spinup.ServiceSpec, set policySet) error {
+	name := fmt.Sprintf("%q (%s)", appStr(app, "name"), appStr(app, "id"))
+	if got, want := appStr(app, "type"), appType(spec.Access); got != want {
+		return fmt.Errorf("%w: cloudflare: %s is a %q application and access %s is a %q one. provision-service does not change an application's type: ask for what it is, or remove it first (`purser teardown-service` for one Purser created, the Cloudflare dashboard otherwise) and provision the hostname again",
+			spinup.ErrRefused, name, got, spec.Access, want)
+	}
+	if !isGate(spec.Access) {
+		return nil
+	}
+	got, why := audienceOf(app, set)
+	want := wantedAudience(spec.Access)
+	if got == want {
+		return nil
+	}
+	remedy := "change that in the Cloudflare dashboard"
+	switch got {
+	case AudienceOwner:
+		remedy = fmt.Sprintf("to keep it as it is, ask for access %s; to change who may reach it, use the Cloudflare dashboard", spinup.AccessSelf)
+	case AudienceMembers:
+		remedy = fmt.Sprintf("to keep it as it is, ask for access %s; to change who may reach it, use the Cloudflare dashboard", spinup.AccessGated)
+	}
+	found := string(got)
+	if why != "" {
+		found += " (" + why + ")"
+	}
+	return fmt.Errorf("%w: cloudflare: %s is %s, and access %s asks for %s. provision-service never changes who may reach an application that exists — %s",
+		spinup.ErrRefused, name, found, spec.Access, want, remedy)
+}
+
 // Inspect reports the current Access application for the hostname. Read-only:
-// it lists applications and, at most, fetches the logo URL with GET. It creates,
-// updates and deletes nothing.
+// it lists applications and reusable policies and, at most, fetches the logo URL
+// with GET. It creates, updates and deletes nothing.
+//
+// For an AccessNone spec it is the guard that `none` is being said about a
+// hostname nothing gates.
 func (p *AccessProvisioner) Inspect(ctx context.Context, t spinup.Target) (spinup.State, error) {
 	if err := p.available(t.Spec); err != nil {
 		return spinup.State{}, err
 	}
-	found, others, err := p.findApp(ctx, t.Spec.Hostname)
+	l, err := p.findApp(ctx, t.Spec.Hostname)
 	if err != nil {
 		return spinup.State{}, err
 	}
-	if found == nil {
+	if t.Spec.Access == spinup.AccessNone {
+		return p.inspectNone(t, l)
+	}
+	if _, err := p.check(ctx, t.Spec, l.own); err != nil {
+		return spinup.State{}, err
+	}
+	if l.own == nil {
 		// Exists false: nothing here, and we could read to be sure.
 		//
 		// If something else answers for this hostname on a path, say so. An
@@ -239,26 +320,55 @@ func (p *AccessProvisioner) Inspect(ctx context.Context, t spinup.Target) (spinu
 		// rests on Access matching the more specific path first — so the
 		// operator should be told the more specific rule is there rather than
 		// have to know. Nobody knowing is how PRSR-41 stayed invisible.
-		return spinup.State{Detail: coResidentNote(others)}, nil
+		return spinup.State{Detail: coResidentNote(l.beside)}, nil
 	}
 
 	st := spinup.State{
 		Exists:     true,
-		ExternalID: appStr(found, "id"),
+		ExternalID: appStr(l.own, "id"),
 		ParentID:   p.cfg.AccountID,
 	}
-	diffs, notes := p.diff(ctx, found, t.Spec)
+	diffs, notes := p.diff(ctx, l.own, t.Spec)
 	st.Matches = len(diffs) == 0
-	st.Detail = describeApp(found, append(diffs, notes...))
+	st.Detail = joinNote(describeApp(l.own, append(diffs, notes...)), besideNote(l.beside))
 	return st, nil
 }
 
-// Ensure creates or updates the Access application so it matches the spec.
+// inspectNone answers for a spec that wants no application.
+func (p *AccessProvisioner) inspectNone(t spinup.Target, l lookup) (spinup.State, error) {
+	if l.own != nil {
+		return spinup.State{Exists: true, ExternalID: appStr(l.own, "id"), ParentID: p.cfg.AccountID, Detail: describeApp(l.own, nil)}, nil
+	}
+	// The one Purser recorded may have been pointed elsewhere, or scoped to a
+	// path, since. It is still an application, and still not something to forget
+	// or delete from here.
+	for _, app := range l.all {
+		if t.RecordedID != "" && appStr(app, "id") == t.RecordedID {
+			return spinup.State{}, fmt.Errorf("%w: cloudflare: the application Purser recorded for %s still exists, as %s — `purser teardown-service` removes it",
+				spinup.ErrRefused, t.Spec.Hostname, describeApps([]rawApp{app}))
+		}
+	}
+	return spinup.State{Detail: coResidentNote(l.beside)}, nil
+}
+
+// Ensure creates the Access application, or corrects the name, logo and
+// launcher tile of one whose type and audience are already what the spec asks
+// for. It never changes an existing application's policies.
 func (p *AccessProvisioner) Ensure(ctx context.Context, t spinup.Target) (spinup.Resource, error) {
 	if err := p.available(t.Spec); err != nil {
 		return spinup.Resource{}, err
 	}
-	found, _, err := p.findApp(ctx, t.Spec.Hostname)
+	if t.Spec.Access == spinup.AccessNone {
+		return spinup.Resource{}, fmt.Errorf("%w: cloudflare: access none creates no application", spinup.ErrRefused)
+	}
+	l, err := p.findApp(ctx, t.Spec.Hostname)
+	if err != nil {
+		return spinup.Resource{}, err
+	}
+	found := l.own
+	// Checked again on this read, not carried over from Inspect: the
+	// application may have changed in between.
+	set, err := p.check(ctx, t.Spec, found)
 	if err != nil {
 		return spinup.Resource{}, err
 	}
@@ -269,9 +379,27 @@ func (p *AccessProvisioner) Ensure(ctx context.Context, t spinup.Target) (spinup
 	logo, logoNote := p.resolveLogo(ctx, t.Spec, appStr(found, "logo_url"))
 
 	if found == nil {
-		created, err := p.createApp(ctx, p.desiredApp(nil, t.Spec, logo))
+		policy := ""
+		switch t.Spec.Access {
+		case spinup.AccessSelf:
+			policy = set.self
+		case spinup.AccessGated:
+			policy = set.members
+		}
+		if isGate(t.Spec.Access) && policy == "" {
+			return spinup.Resource{}, fmt.Errorf("%w: cloudflare: no checked policy for access %s, so nothing was created", spinup.ErrRefused, t.Spec.Access)
+		}
+		created, err := p.createApp(ctx, desiredApp(nil, t.Spec, logo, policy))
 		if err != nil {
 			return spinup.Resource{}, err
+		}
+		// A gate that did not land as asked is a failed step, which holds DNS
+		// back.
+		if isGate(t.Spec.Access) {
+			if got, why := audienceOf(created, set); got != wantedAudience(t.Spec.Access) {
+				return spinup.Resource{}, fmt.Errorf("cloudflare: application %s was created but does not read back as %s (%s %s) — it exists, so check it in the Cloudflare dashboard before anything resolves to it",
+					appStr(created, "id"), wantedAudience(t.Spec.Access), got, why)
+			}
 		}
 		return spinup.Resource{
 			ExternalID: appStr(created, "id"),
@@ -282,7 +410,7 @@ func (p *AccessProvisioner) Ensure(ctx context.Context, t spinup.Target) (spinup
 
 	// Already exists: merge onto what is there and PUT the whole object back.
 	id := appStr(found, "id")
-	updated, err := p.updateApp(ctx, id, p.desiredApp(found, t.Spec, logo))
+	updated, err := p.updateApp(ctx, id, desiredApp(found, t.Spec, logo, ""))
 	if err != nil {
 		return spinup.Resource{}, err
 	}
@@ -389,9 +517,9 @@ func (p *AccessProvisioner) CanTeardown(t spinup.Target) error {
 // delete failed, and treating it as one would make a bypass nobody may touch
 // into a permanent teardown failure.
 //
-// listApps rather than appsOn for the first question, because "does this object
-// still exist" is not a question about a hostname: an application somebody has
-// since pointed elsewhere would not appear in a hostname-filtered list.
+// The first question is asked of the whole list, because "does this object still
+// exist" is not a question about a hostname: an application somebody has since
+// pointed elsewhere would not be found by one.
 func (p *AccessProvisioner) confirmGone(ctx context.Context, hostname, recordedID string, cause error) error {
 	all, lookupErr := p.listApps(ctx)
 	if lookupErr != nil {
@@ -405,27 +533,18 @@ func (p *AccessProvisioner) confirmGone(ctx context.Context, hostname, recordedI
 		}
 	}
 	for _, app := range all {
-		if domainHost(appStr(app, "domain")) != hostname {
-			continue
-		}
-		// `!= hostPath`, not `== hostWhole`. hostPath earns its pass because
-		// Purser *knows* that application was never this spec's; hostAmbiguous is
-		// the state where it knows nothing, and bucketing it with hostPath would
-		// have the one caller that must never treat unverifiable as absent do
-		// exactly that. Teardown's own doc block lists it as the third outcome —
-		// the read completed and its answer cannot be classified — and a `nil`
-		// here is what PRSR-34's walk will read as licence to drop the
-		// service_resource row, so the remaining application stops being tracked
-		// by anything.
-		//
-		// Erroring is the safe direction here in a way it is not in findApp: a
-		// wrong error costs a noisy retry on a teardown, and a wrong nil costs a
-		// removal recorded over a live gate.
-		switch servesWholeHost(app, hostname) {
-		case hostWhole:
+		// relPath is let through because Purser *knows* that application was
+		// never this spec's, and a wildcard over the zone is nobody's evidence
+		// that this delete failed. relAmbiguous is the state where it knows
+		// nothing, and reading it as a path would have the one caller that must
+		// never treat unverifiable as absent do exactly that. A wrong error
+		// costs a noisy retry on a teardown, and a wrong nil costs a removal
+		// recorded over a live gate.
+		switch relate(app, hostname) {
+		case relOwn, relListed:
 			return fmt.Errorf("cloudflare: deleting Access application %s failed (%v) and no application with that id exists, but %q is still served by application %s — the record was wrong and the gate is still up",
 				recordedID, cause, hostname, appStr(app, "id"))
-		case hostAmbiguous:
+		case relAmbiguous:
 			return fmt.Errorf("cloudflare: deleting Access application %s failed (%v) and no application with that id exists; %q could not be confirmed gone because application %s describes what it fronts inconsistently — one of `destinations` / `self_hosted_domains` names the hostname itself and the other names only a path beneath it",
 				recordedID, cause, hostname, appStr(app, "id"))
 		}
@@ -467,11 +586,19 @@ type rawApp map[string]any
 // mangles) on the way back in.
 var serverOwned = []string{"id", "uid", "aud", "created_at", "updated_at"}
 
-// desiredApp builds the object to send, starting from what is already there.
+// desiredApp builds the object to send.
 //
-// base is nil for a create and the current object for an update. Everything not
-// named here is carried through untouched — see rawApp.
-func (p *AccessProvisioner) desiredApp(base rawApp, spec spinup.ServiceSpec, logo string) rawApp {
+// base is nil for a create, where policy is the id of the shared policy a gate
+// references. For an update base is the current object and only the name, the
+// icon and the launcher tile are written: its type, domain and policies are
+// carried through exactly as read, because check has already established that
+// they are what the spec asks for and nothing here may change them. See rawApp.
+//
+// A carried policy goes back with its id. PRSR-40 measured that a
+// `reusable: true` policy in an application body is read as a reference — id
+// only, body ignored — while a `reusable: false` one has its body honoured, so
+// the latter is a real write of what was read moments earlier.
+func desiredApp(base rawApp, spec spinup.ServiceSpec, logo, policy string) rawApp {
 	out := rawApp{}
 	for k, v := range base {
 		out[k] = v
@@ -480,22 +607,7 @@ func (p *AccessProvisioner) desiredApp(base rawApp, spec spinup.ServiceSpec, log
 		delete(out, k)
 	}
 
-	out["type"] = appType(spec.Access)
 	out["name"] = spec.DisplayName
-	// `domain` is written on the update path too, which PRSR-41 asked whether it
-	// should be — it was the field that carried that bug, since writing the
-	// spec's bare hostname over a path-scoped application's domain is what
-	// widened an unauthenticated bypass to a whole service.
-	//
-	// It stays, because the power to do that came from *which application was
-	// selected*, not from writing the field, and findApp is where that was fixed:
-	// base is now guaranteed to be an application already serving this hostname
-	// whole, so this assignment is a no-op in every case but one. That one is a
-	// type change — a bookmark's domain carries a scheme and a self_hosted app's
-	// does not — and omitting the key there would leave a converted application
-	// with the other shape's domain, which is a real breakage in exchange for
-	// guarding against a bug that no longer has a route in.
-	out["domain"] = appDomain(spec)
 	out["app_launcher_visible"] = true
 
 	// An empty logo is written as an empty string rather than left off, so that
@@ -504,110 +616,27 @@ func (p *AccessProvisioner) desiredApp(base rawApp, spec spinup.ServiceSpec, log
 	// precisely the state argosy sat in.
 	out["logo_url"] = logo
 
-	switch spec.Access {
-	case spinup.AccessGated:
-		// Appended, never assigned. Assigning `[membersPolicy]` here would delete
-		// every *other* policy the application carries — a service token for an
-		// uptime monitor, a second group — which is the identical outcome to the
-		// naive PUT that rawApp exists to prevent, reached by a different route.
-		//
-		// It is also invisible in the plan: diff only emits a policy line when the
-		// group is NOT admitted, so an app that already has the members policy plus
-		// one more reports its rotted logo as the single drift, and the operator
-		// approves "fix a logo" while the apply removes somebody's access.
-		//
-		// The spec says this service is gated by the members group. It does not
-		// say the members group is the only thing that may reach it, and the
-		// difference is somebody else's access.
-		//
-		// What goes back matters less than it looks, and PRSR-40 measured which
-		// half is which. A `reusable: true` policy in an application body is read
-		// as a **reference**: Cloudflare takes the id and ignores every other
-		// field. The probe sent one back with `name` rewritten and `decision`
-		// flipped to "deny"; the write returned 200 echoing the policy's real
-		// name and decision, the standalone policy's updated_at did not move, and
-		// a second application sharing it was untouched. So echoing the estate's
-		// shared `Standard` policy back cannot edit it — the outcome PRSR-40 was
-		// filed to rule out is structurally impossible, and the id is why.
-		//
-		// A `reusable: false` policy is the opposite: its body *is* honoured, so
-		// carrying one through is a real write of the policy's content. Safe
-		// here only because Ensure takes its own fresh read immediately above,
-		// which is the same read-then-write discipline the tunnel's docMu
-		// enforces for the shared ingress document.
-		switch groupPolicy(base, p.cfg.GroupID) {
-		case policyMissingGroup:
-			out["policies"] = append(livePolicies(base), p.membersPolicy())
-		default:
-			// Already admitted, or a list this cannot read (see groupPolicy).
-			// Either way the existing value carries through from base untouched —
-			// rewriting a policy list we could not verify is the same mistake as
-			// clearing a logo we could not fetch.
-		}
-	case spinup.AccessBookmark:
-		// A bookmark is the one case that *is* an assignment, because a bookmark
-		// has no policies by definition: a shape converted from gated must not
-		// keep its old gate, and there is nothing here anyone could have added
-		// deliberately.
-		out["policies"] = []any{}
-		// The two self_hosted-only spellings of what an application fronts go
-		// with it, for the same reason and by the same evidence: a live bookmark
-		// carries neither key (observed on the disposable one PRSR-40 created,
-		// and on both live bookmarks), so carrying a converted application's old
-		// `destinations` across would leave the object describing an origin a
-		// bookmark does not have — and `destinations` is the field servesWholeHost
-		// reads to decide whose application this is.
-		delete(out, "destinations")
-		delete(out, "self_hosted_domains")
+	if base != nil {
+		return out
+	}
+	out["type"] = appType(spec.Access)
+	out["domain"] = appDomain(spec)
+	out["policies"] = []any{}
+	if policy != "" {
+		// By reference: the id and nothing else of the policy, so Purser cannot
+		// edit a shared one.
+		out["policies"] = []any{map[string]any{"id": policy, "precedence": 1}}
 	}
 	return out
-}
-
-// livePolicies returns the application's current policy list, or nil.
-func livePolicies(app rawApp) []any {
-	if app == nil {
-		return nil
-	}
-	ps, _ := app["policies"].([]any)
-	return ps
-}
-
-// membersPolicy is the allow-the-members-group policy a gated app carries.
-//
-// Inline on the application object, which is the shape the live audit recorded
-// (PRSR-29) and which PRSR-40 then confirmed is *accepted* on write, not merely
-// returned on read: a POST carrying exactly this object was taken, and the
-// response echoed it back with a fresh id, `reusable: false` and `precedence: 1`.
-// It does not appear in /accounts/{a}/access/policies, which lists only the
-// reusable ones — so a gated service Purser stands up gets its own private gate
-// rather than joining the estate's shared `Standard` policy. That is the safe
-// direction, and it was worth measuring rather than assuming.
-//
-// No id here, deliberately: the policy does not exist yet, and on the update
-// path an id is the whole of what Cloudflare reads (see desiredApp).
-// /accounts/{a}/access/apps/{id}/policies remains available and is no longer
-// needed as a fallback.
-func (p *AccessProvisioner) membersPolicy() map[string]any {
-	name := p.cfg.GroupName
-	if name == "" {
-		name = "members"
-	}
-	return map[string]any{
-		"name":     fmt.Sprintf("Allow %s", name),
-		"decision": "allow",
-		"include": []any{
-			map[string]any{"group": map[string]any{"id": p.cfg.GroupID}},
-		},
-	}
 }
 
 // appType maps the spec's Access shape onto Cloudflare's application type.
 // AccessNone never reaches here — the orchestrator skips the step entirely.
 func appType(shape spinup.AccessShape) string {
 	if shape == spinup.AccessBookmark {
-		return "bookmark"
+		return appTypeBookmark
 	}
-	return "self_hosted"
+	return appTypeSelfHosted
 }
 
 // appDomain renders the `domain` field, which differs by type.
@@ -629,13 +658,10 @@ func appDomain(spec spinup.ServiceSpec) string {
 // State.Matches.
 //
 // Returned as a list of human phrases rather than a bool so the plan can say
-// *what* is wrong: "update" on its own tells an operator nothing about whether
-// they are about to fix a logo or convert a gate into a bookmark.
+// *what* is wrong. Type and audience are not here: a difference in either is a
+// refusal (admits), not drift.
 func (p *AccessProvisioner) diff(ctx context.Context, live rawApp, spec spinup.ServiceSpec) (diffs, notes []string) {
 
-	if got, want := appStr(live, "type"), appType(spec.Access); got != want {
-		diffs = append(diffs, fmt.Sprintf("type is %q, spec wants %q", got, want))
-	}
 	if got, want := appStr(live, "name"), spec.DisplayName; got != want {
 		diffs = append(diffs, fmt.Sprintf("name is %q, spec wants %q", got, want))
 	}
@@ -648,22 +674,6 @@ func (p *AccessProvisioner) diff(ctx context.Context, live rawApp, spec spinup.S
 	// notice.
 	if v, ok := live["app_launcher_visible"].(bool); ok && !v {
 		diffs = append(diffs, "hidden from the App Launcher")
-	}
-
-	if spec.Access == spinup.AccessGated {
-		switch groupPolicy(live, p.cfg.GroupID) {
-		case policyMissingGroup:
-			// The one difference that matters more than the rest put together: a
-			// self_hosted app whose policy does not admit the members group is a
-			// gate nobody can pass, and one that lost its policies is a gate that
-			// may not be gating.
-			diffs = append(diffs, fmt.Sprintf("no policy admits the members group (%s)", p.displayGroup()))
-		case policyUnreadable:
-			// A note, not drift. An update is a full-replacement PUT, and the one
-			// thing worse than not knowing whether the gate is in place is
-			// rewriting the list that holds it on the strength of not knowing.
-			notes = append(notes, fmt.Sprintf("policies could not be read, so whether %s is admitted is unverified — they are left as they are", p.displayGroup()))
-		}
 	}
 
 	logoDiffs, logoNotes := p.logoDiff(ctx, appStr(live, "logo_url"), spec)
@@ -781,79 +791,6 @@ func (p *AccessProvisioner) logoDiff(ctx context.Context, live string, spec spin
 		// being invisible for ever. A note keeps the step ok.
 		return nil, appendShapeNote(nil, shape, live)
 	}
-}
-
-// policyVerdict is what an application's policy list says about the members
-// group. Three values rather than a bool, for the reason the logo has three:
-// "cannot tell" and "no" want different actions, and collapsing them is how a
-// list nobody could read gets rewritten anyway.
-type policyVerdict int
-
-const (
-	// policyAdmitsGroup — a policy object allows the members group.
-	policyAdmitsGroup policyVerdict = iota
-	// policyMissingGroup — the list was readable and nothing in it admits the
-	// group. The gate is not in place; append one.
-	policyMissingGroup
-	// policyUnreadable — the list holds something this cannot interpret, so
-	// whether the group is admitted is unknown. Cloudflare is documented to
-	// return bare policy *references* on applications whose policies are managed
-	// through /apps/{id}/policies. PRSR-40 looked: this estate's API always
-	// answers with full objects, including for a reusable policy shared by six
-	// applications, so the branch is unreached here rather than wrong. It is kept
-	// because the reference form is demonstrably a shape the API *accepts* —
-	// `{"id": …}` in an application body was taken and expanded on read-back — so
-	// it is a shape it may one day send, and an unreadable list left alone is the
-	// same rule as a logo that could not be fetched: never treat unverifiable as
-	// absent.
-	policyUnreadable
-)
-
-// groupPolicy reports what the live application's policies say about groupID.
-//
-// An empty groupID is policyMissingGroup rather than unreadable: `available`
-// refuses a gated spec without one long before this is reached, so the only way
-// here is a bookmark, which never consults it.
-func groupPolicy(live rawApp, groupID string) policyVerdict {
-	policies, ok := live["policies"].([]any)
-	if !ok {
-		// No policies key at all — a create, or an app that carries none.
-		// Readable, and it plainly does not admit the group.
-		return policyMissingGroup
-	}
-	unreadable := false
-	for _, raw := range policies {
-		pol, ok := raw.(map[string]any)
-		if !ok {
-			// A bare id reference. Nothing about it can be checked from here.
-			unreadable = true
-			continue
-		}
-		if decision, _ := pol["decision"].(string); decision != "allow" {
-			continue
-		}
-		include, ok := pol["include"].([]any)
-		if !ok {
-			continue
-		}
-		for _, r := range include {
-			rule, ok := r.(map[string]any)
-			if !ok {
-				continue
-			}
-			grp, ok := rule["group"].(map[string]any)
-			if !ok {
-				continue
-			}
-			if id, _ := grp["id"].(string); id != "" && id == groupID {
-				return policyAdmitsGroup
-			}
-		}
-	}
-	if unreadable {
-		return policyUnreadable
-	}
-	return policyMissingGroup
 }
 
 // domainHost reduces an application's `domain` to a bare lowercase hostname, so
@@ -1011,7 +948,7 @@ func appendShapeNote(notes []string, shape logoShape, url string) []string {
 }
 
 // logoSource says what kind of answer wantedLogo produced. Three values, for the
-// reason logoVerdict has three and policyVerdict has three: "use this url",
+// reason logoVerdict has three: "use this url",
 // "remove the icon" and "we could not work out what the icon should be" want
 // different actions, and the last one must never be executed as the middle one.
 type logoSource int
@@ -1257,13 +1194,6 @@ func describeApp(app rawApp, diffs []string) string {
 	return base + "; " + strings.Join(diffs, "; ")
 }
 
-func (p *AccessProvisioner) displayGroup() string {
-	if p.cfg.GroupName != "" {
-		return p.cfg.GroupName
-	}
-	return p.cfg.GroupID
-}
-
 func joinNote(detail, note string) string {
 	if note == "" {
 		return detail
@@ -1326,70 +1256,71 @@ const (
 // and this axis has no business writing to it: a spec names a hostname, and what
 // it manages is the application in front of that hostname.
 //
-// The three answers, and none of them is "the first one":
+// # Every hostname an application lists is read
 //
-//   - exactly one application serves the whole host → that is this spec's;
-//   - none does → nil, which Ensure turns into a create. Correct even when
+// Its `domain` decides whether it is this hostname's own application. The extra
+// ones (`self_hosted_domains`, `destinations`) and wildcards decide whether
+// another application covers the hostname anyway (SERV-509, see relate):
+//
+//   - exactly one application covers the whole host and its `domain` is that
+//     host → that is this spec's;
+//   - none covers it → nil, which Ensure turns into a create. Correct even when
 //     path-scoped applications exist: Access matches the more specific path
 //     first, so a hostname-wide gate in front of a narrower bypass is the shape
 //     this estate already runs, not a collision;
-//   - more than one does → spinup.ErrRefused, naming them. A guess there costs
-//     whichever application was not this service's, which is dns.go's
-//     pickCandidate reasoning exactly. Refused rather than unknown because the
-//     read succeeded: re-running will not fix it and a human editing the account
-//     will (PRSR-31).
-
-func (p *AccessProvisioner) findApp(ctx context.Context, hostname string) (rawApp, []rawApp, error) {
-	onHost, err := p.appsOn(ctx, hostname)
+//   - anything else — two of them, or only one belonging to another hostname →
+//     spinup.ErrRefused, naming them. A guess there costs whichever application
+//     was not this service's. Refused rather than unknown because the read
+//     succeeded: re-running will not fix it and a human editing the account will
+//     (PRSR-31).
+//
+// A wildcard beside an application of the host's own is not a second claim on
+// it, since Access prefers the specific one; it is reported.
+func (p *AccessProvisioner) findApp(ctx context.Context, hostname string) (lookup, error) {
+	all, err := p.listApps(ctx)
 	if err != nil {
-		return nil, nil, err
+		return lookup{}, err
 	}
+	l := lookup{all: all}
 
-	var whole, others, ambiguous []rawApp
-	for _, app := range onHost {
-		switch servesWholeHost(app, hostname) {
-		case hostWhole:
-			whole = append(whole, app)
-		case hostAmbiguous:
+	var own, listed, wildcard, ambiguous []rawApp
+	for _, app := range all {
+		switch relate(app, hostname) {
+		case relOwn:
+			own = append(own, app)
+		case relListed:
+			listed = append(listed, app)
+		case relWildcard:
+			wildcard = append(wildcard, app)
+		case relAmbiguous:
 			ambiguous = append(ambiguous, app)
-		default:
-			others = append(others, app)
+		case relPath:
+			l.beside = append(l.beside, app)
 		}
 	}
 
 	// Checked before the count below, because an application nobody can classify
 	// makes that count meaningless: it is exactly the one that might or might not
-	// belong in `whole`.
+	// belong in it.
 	if len(ambiguous) > 0 {
-		return nil, others, fmt.Errorf("%w: cloudflare: %s describes what it fronts inconsistently — one of `destinations` / `self_hosted_domains` names %s itself and the other names only a path beneath it — so Purser cannot tell whether it is this service's application; resolve it in the Cloudflare dashboard",
+		return l, fmt.Errorf("%w: cloudflare: %s describes what it fronts inconsistently — one of `destinations` / `self_hosted_domains` names %s itself and the other names only a path beneath it — so Purser cannot tell whether it is this service's application; resolve it in the Cloudflare dashboard",
 			spinup.ErrRefused, describeApps(ambiguous), hostname)
 	}
-
-	switch len(whole) {
-	case 0:
-		return nil, others, nil
-	case 1:
-		return whole[0], others, nil
+	whole := append(append([]rawApp{}, own...), listed...)
+	if len(whole) > 1 {
+		return l, fmt.Errorf("%w: cloudflare: %d Access applications serve %s and Purser will not guess which is this service's (%s); resolve it in the Cloudflare dashboard",
+			spinup.ErrRefused, len(whole), hostname, describeApps(whole))
 	}
-	return nil, others, fmt.Errorf("%w: cloudflare: %d Access applications serve %s and Purser will not guess which is this service's (%s); resolve it in the Cloudflare dashboard",
-		spinup.ErrRefused, len(whole), hostname, describeApps(whole))
-}
-
-// appsOn returns every application whose domain reduces to hostname, path or no
-// path. Callers decide what to do about more than one.
-
-func (p *AccessProvisioner) appsOn(ctx context.Context, hostname string) ([]rawApp, error) {
-	all, err := p.listApps(ctx)
-	if err != nil {
-		return nil, err
+	if len(own) == 1 {
+		l.own = own[0]
+		l.beside = append(l.beside, wildcard...)
+		return l, nil
 	}
-	var found []rawApp
-	for _, app := range all {
-		if domainHost(appStr(app, "domain")) == hostname {
-			found = append(found, app)
-		}
+	if others := append(listed, wildcard...); len(others) > 0 {
+		return l, fmt.Errorf("%w: cloudflare: an application for another hostname already covers %s (%s), so nothing is created or changed here; resolve it in the Cloudflare dashboard",
+			spinup.ErrRefused, hostname, describeApps(others))
 	}
-	return found, nil
+	return l, nil
 }
 
 // listApps returns every Access application in the account.
@@ -1403,45 +1334,71 @@ func (p *AccessProvisioner) appsOn(ctx context.Context, hostname string) ([]rawA
 // success rule this package is required to hold. And it is self-concealing: the
 // two applications can then drift apart, one admitting the members group and one
 // not, with nothing reporting it until a run happens to read the other page.
+func (p *AccessProvisioner) listApps(ctx context.Context) ([]rawApp, error) {
+	return p.listAll(ctx, fmt.Sprintf("/accounts/%s/access/apps", p.cfg.AccountID), "Access applications")
+}
+
+// listAll reads every page of a list endpoint, or fails. A partial or
+// unreadable answer is never returned as a short list.
 //
 // Pagination is driven by `result_info.total_pages`, Cloudflare's documented v4
 // list envelope, and PRSR-38 confirmed the live list really sends it:
 // {"page":1,"per_page":1000,"count":10,"total_count":10,"total_pages":1}. The
-// default page size is **1000**, so this account's ten applications will never
-// paginate in practice — the loop is correct rather than exercised, which is
-// worth knowing before anybody deletes it as dead. That is also why it keys on
-// `total_pages` being present and greater than one rather than on "the page came
-// back full": an endpoint that ignores the page parameter would return the same
-// full page for ever, and a loop that trusted fullness would never terminate.
-// Absent result_info means one page, which is the right reading of an endpoint
-// that does not paginate.
-func (p *AccessProvisioner) listApps(ctx context.Context) ([]rawApp, error) {
+// default page size is **1000**, so this account will never paginate in
+// practice — the loop is correct rather than exercised, which is worth knowing
+// before anybody deletes it as dead. That is also why it keys on `total_pages`
+// being present and greater than one rather than on "the page came back full":
+// an endpoint that ignores the page parameter would return the same full page
+// for ever, and a loop that trusted fullness would never terminate. Absent
+// result_info means one page, which is the right reading of an endpoint that
+// does not paginate. `total_count`, when sent, must be reached.
+func (p *AccessProvisioner) listAll(ctx context.Context, base, what string) ([]rawApp, error) {
 	var found []rawApp
+	seen := map[string]bool{}
+	anonymous, total := 0, 0
 	for page := 1; page <= maxAccessAppPages; page++ {
-		path := fmt.Sprintf("/accounts/%s/access/apps?page=%d&per_page=%d", p.cfg.AccountID, page, accessAppsPerPage)
+		path := fmt.Sprintf("%s?page=%d&per_page=%d", base, page, accessAppsPerPage)
 		raw, err := p.api.do(ctx, http.MethodGet, path, nil)
 		if err != nil {
 			return nil, err
 		}
 		var env struct {
-			Result     []rawApp `json:"result"`
+			// A pointer, so a missing or null list is not an empty one.
+			Result     *[]rawApp `json:"result"`
 			ResultInfo struct {
-				Page       int `json:"page"`
 				TotalPages int `json:"total_pages"`
+				TotalCount int `json:"total_count"`
 			} `json:"result_info"`
 		}
 		if err := json.Unmarshal(raw, &env); err != nil {
-			return nil, fmt.Errorf("cloudflare: decode applications: %w", err)
+			return nil, fmt.Errorf("cloudflare: decode %s: %w", what, err)
 		}
-		found = append(found, env.Result...)
+		if env.Result == nil {
+			return nil, fmt.Errorf("cloudflare: listing %s answered with no list — refusing to report anything absent on an unreadable read", what)
+		}
+		for _, item := range *env.Result {
+			if item == nil {
+				return nil, fmt.Errorf("cloudflare: listing %s returned an empty entry — refusing to report anything absent on an unreadable read", what)
+			}
+			if id := appStr(item, "id"); id == "" {
+				anonymous++
+			} else {
+				seen[id] = true
+			}
+			found = append(found, item)
+		}
+		total = max(total, env.ResultInfo.TotalCount)
 		if env.ResultInfo.TotalPages <= 1 || page >= env.ResultInfo.TotalPages {
+			if got := len(seen) + anonymous; got < total {
+				return nil, fmt.Errorf("cloudflare: listing %s returned %d of %d — refusing to report anything absent on a partial read", what, got, total)
+			}
 			return found, nil
 		}
 	}
 	// Ran out of pages to read. Reported rather than answered: "not found" here
 	// would send Ensure off to create a duplicate, which is the one outcome this
 	// whole function exists to avoid.
-	return nil, fmt.Errorf("cloudflare: gave up listing Access applications after %d pages — refusing to report anything absent on a partial read", maxAccessAppPages)
+	return nil, fmt.Errorf("cloudflare: gave up listing %s after %d pages — refusing to report anything absent on a partial read", what, maxAccessAppPages)
 }
 
 // servesWholeHost reports whether app fronts the hostname itself rather than a
@@ -1533,11 +1490,11 @@ func (p *AccessProvisioner) listApps(ctx context.Context) ([]rawApp, error) {
 //
 // # Selection is still on `domain`, and that is deliberate
 //
-// This predicate decides whether a *candidate* is this spec's. appsOn picks the
-// candidates, and it keys on `domain` alone — so the three-field rule can
-// disqualify an application, never discover one. An application whose `domain`
-// names another host while a destination fronts this one is not considered at
-// all.
+// This predicate decides whether a *candidate* is this spec's own, and relate
+// only asks it of an application whose `domain` is the host — so it can
+// disqualify an application, never adopt one. An application whose `domain`
+// names another host while a destination fronts this one is found by relate, and
+// is a reason to refuse rather than something to manage.
 //
 // That is the right primary key rather than an oversight. `domain` is the only
 // one of the three every application has: a bookmark carries no `destinations`
@@ -1591,7 +1548,7 @@ func servesWholeHost(app rawApp, hostname string) hostVerdict {
 // hostVerdict is what an application's own description says about whether it
 // fronts a hostname, or a path beneath it, or something this cannot decide.
 //
-// Three values for the reason logoVerdict and policyVerdict have three: the
+// Three values for the reason logoVerdict has three: the
 // undecidable case wants a different action from either answer, and collapsing
 // it into one of them is a guess wearing a boolean's clothes.
 type hostVerdict int
@@ -1639,6 +1596,7 @@ func isWholeHost(domain, hostname string) bool {
 	if i := strings.Index(d, "://"); i >= 0 {
 		d = d[i+3:]
 	}
+	d = strings.TrimSuffix(d, "/*")
 	d = strings.TrimRight(d, "/")
 	return strings.TrimRight(d, ".") == hostname
 }
@@ -1680,6 +1638,15 @@ func decodeApp(raw []byte) (rawApp, error) {
 		return nil, fmt.Errorf("cloudflare: decode application: %w", err)
 	}
 	return env.Result, nil
+}
+
+// besideNote lists the other applications covering a hostname that has one of
+// its own, since they can admit people where that one does not.
+func besideNote(others []rawApp) string {
+	if len(others) == 0 {
+		return ""
+	}
+	return "also covering this hostname: " + describeApps(others)
 }
 
 // coResidentNote describes applications that answer for this hostname on a path,

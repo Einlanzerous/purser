@@ -10,7 +10,7 @@ import (
 	"github.com/Einlanzerous/purser/internal/spinup"
 )
 
-const provisionUsage = "usage: purser provision-service --service KEY --hostname HOST --mode tunnelled|direct --upstream UPSTREAM --access gated|bookmark|none [--tunnel prod] [--logo placard|none|URL] [--apply] [--prune] [--reassign-from KEY]"
+const provisionUsage = "usage: purser provision-service --service KEY --hostname HOST --mode tunnelled|direct --upstream UPSTREAM [--access self|gated|bookmark|none] [--tunnel prod] [--logo placard|none|URL] [--apply] [--prune] [--reassign-from KEY]"
 
 // runProvisionService is `purser provision-service`: stand up the edge for a
 // service — its DNS record, its Cloudflare Access application, and (when it is
@@ -21,7 +21,12 @@ const provisionUsage = "usage: purser provision-service --service KEY --hostname
 //	  --hostname argosy.zerogravity.industries \
 //	  --mode direct --upstream 100.64.0.7 --access bookmark
 //
-//	# a tunnelled, gated service
+//	# a tunnelled service only the owner may reach (the default)
+//	purser provision-service --service heitan \
+//	  --hostname heitan.zerogravity.industries \
+//	  --mode tunnelled --tunnel prod --upstream http://traefik:9080 --apply
+//
+//	# a tunnelled service members may reach
 //	purser provision-service --service interlock \
 //	  --hostname interlock.zerogravity.industries \
 //	  --mode tunnelled --tunnel prod --upstream http://interlock:8080 \
@@ -42,7 +47,7 @@ const provisionUsage = "usage: purser provision-service --service KEY --hostname
 //
 //	purser provision-service --service interlock \
 //	  --hostname interlock.zerogravity.industries \
-//	  --mode direct --upstream 100.64.0.7 --access none \
+//	  --mode direct --upstream 100.64.0.7 --access bookmark \
 //	  --reassign-from argosy --apply
 //
 // The spec is flags rather than a file. Config here is env-only by house
@@ -57,7 +62,7 @@ func runProvisionService(args []string) {
 		hostname = fs.String("hostname", "", "public hostname, e.g. argosy.zerogravity.industries (required)")
 		mode     = fs.String("mode", "", "how traffic reaches it: tunnelled or direct (required)")
 		upstream = fs.String("upstream", "", "tunnelled: the origin url cloudflared forwards to (http://argosy:8096); direct: the record's value, an ip or hostname (required)")
-		access   = fs.String("access", "", "Access surface: gated, bookmark or none (required)")
+		access   = fs.String("access", "", "Access surface: self (default, only the owner), gated (members), bookmark or none; it never changes who may reach an application that exists")
 		logo     = fs.String("logo", "", "launcher icon: placard (default — resolve it by service key), none (clear it), or an https url")
 		tunnel   = fs.String("tunnel", "", "which tunnel carries it: prod (required for --mode tunnelled, refused for direct)")
 		apply    = fs.Bool("apply", false, "actually create and update; without it this is a plan")
@@ -71,6 +76,12 @@ func runProvisionService(args []string) {
 		fmt.Fprintln(os.Stderr, "and — for a tunnelled service — its ingress route. Idempotent per")
 		fmt.Fprintln(os.Stderr, "(hostname, kind): an edge that already matches the spec is adopted, not")
 		fmt.Fprintln(os.Stderr, "rebuilt. Plans by default; --apply to act.")
+		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintln(os.Stderr, "--access decides who gets in when the application is created, and it is")
+		fmt.Fprintln(os.Stderr, "owner-only unless you ask otherwise. An existing application whose type or")
+		fmt.Fprintln(os.Stderr, "audience differs is refused: nothing here changes who may reach it.")
+		fmt.Fprintln(os.Stderr, "Hostnames in PURSER_OWNER_ONLY_HOSTS accept only self, and while that")
+		fmt.Fprintln(os.Stderr, "list is unset, blank or malformed so does every hostname.")
 		fmt.Fprintln(os.Stderr, "")
 		fmt.Fprintln(os.Stderr, "The launcher icon defaults to --logo placard, which resolves the mark")
 		fmt.Fprintln(os.Stderr, "by service key. An omitted --logo therefore leaves an existing icon")
@@ -188,7 +199,7 @@ func printProvision(res *spinup.Result) {
 		// "and this spec will never remove them" was that there was no flag
 		// (PRSR-46). It still exits zero: an orphan does not falsify the claim
 		// the exit code makes, which is that the spec is satisfied.
-		fmt.Fprintf(os.Stderr, "%d recorded here but not called for by this spec — still live. Re-run with --prune to remove %s.\n",
+		fmt.Fprintf(os.Stderr, "%d recorded here but not called for by this spec — left as it is. Re-run with --prune to remove %s.\n",
 			n, plural2(n, "it", "them"))
 	}
 	if n := c[spinup.StepPrunedNotRecorded]; n > 0 {

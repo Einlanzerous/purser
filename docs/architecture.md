@@ -746,7 +746,7 @@ which is what makes it a spec-level decision rather than a per-connector one:
 | step | tunnelled | direct |
 |---|---|---|
 | tunnel ingress | append a hostname rule | **skipped entirely** |
-| Access | `self_hosted` app + policy → `zerogravity-members` | **`bookmark` app**, no policy |
+| Access | `self_hosted` app + a shared policy: owner only (`self`, the default) or members (`gated`) | **`bookmark` app**, no policy |
 | DNS | proxied CNAME → `<tunnel-id>.cfargotunnel.com` | A/AAAA (or CNAME) → the static endpoint |
 
 A bookmark is a *different application type*, not a gated app minus its policy,
@@ -764,8 +764,21 @@ step actually landed. So DNS also **depends** on the steps in front of it, and i
 held (`blocked`) when a prerequisite failed, was unavailable, or couldn't be
 read. A *bookmark* Access app is not a prerequisite — it is a launcher tile in
 front of a service with its own login, so its absence costs an icon, not a gate.
+An Access step that is `refused`, `unknown` or `unavailable` does hold DNS for
+every shape: nobody has established what is in front of the hostname.
 Blocking withholds changes, not the report: a record that already matches is
 already published, so it is still reported and still adopted.
+
+**Who may reach it (SERV-509).** A gate references one of two reusable Access
+policies by id, verified before use. The audience is set when the application is
+created and `provision-service` never changes it: a different one on an existing
+application is `refused`. Audiences are classified by allow-list, a hostname is
+looked for under every hostname an application lists, and the hostnames in
+`PURSER_OWNER_ONLY_HOSTS` accept only `self` (an unset or unreadable list locks
+everything to `self`). `purser access` is the read-only view of all of it. The
+table above is the shape, not a promise about `direct`: its record is unproxied,
+so an application in front of it gates nothing. The invariants are in
+[spinup-invariants.md](spinup-invariants.md).
 
 **The DNS record (PRSR-28).** `cloudflare.DNSProvisioner`, in the same package
 as the Access connector because it speaks to the same API through the same
@@ -915,6 +928,10 @@ an envelope is the one nobody will think to re-check.
   being a reference: Cloudflare would mint a private copy, the app would be gated
   by something that no longer tracks the shared group, nothing would error, and
   the plan would still say "fix a logo".
+
+  *(SERV-509 replaced what follows: an update now carries `policies` exactly as
+  read, a create references a shared policy by id, and `livePolicies`,
+  `membersPolicy` and the test named here are gone.)*
 
   The lever is `livePolicies`, not `serverOwned` — which already lists `id`, and
   is applied only to the top-level application map rather than to the policy
