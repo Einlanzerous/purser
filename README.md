@@ -588,8 +588,11 @@ address. The owner is listed too if they would gain or lose access.
   list is unset, blank or malformed, and when the members group cannot be read or
   holds anything but email addresses.
 - **Closing is not stopped by the lock list**, and goes ahead if the group cannot
-  be listed, saying so. It still needs both shared policies to pass their checks
-  when both are configured.
+  be listed, saying so. It still has to recognise what it is closing: every
+  configured shared policy must pass its checks, and an app using the shared
+  members policy is refused while `PURSER_CF_ACCESS_MEMBERS_POLICY_ID` or
+  `PURSER_CF_ACCESS_GROUP_ID` is unset. Close it in the dashboard if it cannot
+  wait.
 - **The write swaps the policy list** for a reference to the shared policy and
   sends every other setting back as read. The application is then read again,
   and only that read can report success: the audience asked for, on the same
@@ -870,8 +873,8 @@ they contain; only the actions that need one are affected.
 
 | setting | what it is | when it is missing |
 |---|---|---|
-| `PURSER_CF_ACCESS_SELF_POLICY_ID` | id of the reusable owner-only policy | `self` and `set-access --to self` are `unavailable` |
-| `PURSER_CF_ACCESS_MEMBERS_POLICY_ID` | id of the reusable members policy | `gated` and `set-access --to members` are `unavailable` |
+| `PURSER_CF_ACCESS_SELF_POLICY_ID` | id of the reusable owner-only policy | `self` and `set-access --to self` are `unavailable`, and `set-access --to members` refuses an owner-only app |
+| `PURSER_CF_ACCESS_MEMBERS_POLICY_ID` | id of the reusable members policy | `gated` and `set-access --to members` are `unavailable`, and `set-access --to self` refuses an app using that policy |
 | `PURSER_OWNER_ONLY_HOSTS` | comma-separated hostnames that stay owner-only | only `self` is accepted, for every hostname, and nothing can be opened |
 
 `purser access` prints the reusable policies and their ids.
