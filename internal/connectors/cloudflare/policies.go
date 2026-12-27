@@ -8,6 +8,8 @@ package cloudflare
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/Einlanzerous/purser/internal/spinup"
@@ -54,25 +56,25 @@ func (p *AccessProvisioner) verifyPolicies(all []rawApp) (policySet, error) {
 	set := none
 
 	if self != "" {
-		pol, err := sharedPolicy(all, selfPolicyVar, self)
+		pol, err := p.sharedPolicy(all, selfPolicyVar, self)
 		if err != nil {
 			return none, err
 		}
 		key, body, ok := soleRule(pol)
 		email := mapStr(body, "email")
 		if !ok || key != "email" || len(body) != 1 || strings.Count(email, "@") != 1 {
-			return none, wrongPolicy(pol, selfPolicyVar, "it must include exactly one email address and nothing else")
+			return none, p.wrongPolicy(pol, selfPolicyVar, "it must include exactly one email address and nothing else")
 		}
 		set.self = self
 	}
 
 	if members != "" && p.cfg.GroupID != "" {
-		pol, err := sharedPolicy(all, membersPolicyVar, members)
+		pol, err := p.sharedPolicy(all, membersPolicyVar, members)
 		if err != nil {
 			return none, err
 		}
 		if !includesOnlyGroup(pol, p.cfg.GroupID) {
-			return none, wrongPolicy(pol, membersPolicyVar, "it must include the members group ("+groupVar+") and nothing else")
+			return none, p.wrongPolicy(pol, membersPolicyVar, "it must include the members group ("+groupVar+") and nothing else")
 		}
 		set.members = members
 	}
@@ -80,19 +82,19 @@ func (p *AccessProvisioner) verifyPolicies(all []rawApp) (policySet, error) {
 }
 
 // sharedPolicy finds one configured policy and checks what both must satisfy.
-func sharedPolicy(all []rawApp, variable, id string) (rawApp, error) {
+func (p *AccessProvisioner) sharedPolicy(all []rawApp, variable, id string) (rawApp, error) {
 	for _, pol := range all {
 		if appStr(pol, "id") != id {
 			continue
 		}
 		if v, present := pol["reusable"]; present && v != true {
-			return nil, wrongPolicy(pol, variable, "it must be a reusable policy")
+			return nil, p.wrongPolicy(pol, variable, "it must be a reusable policy")
 		}
 		if appStr(pol, "decision") != "allow" {
-			return nil, wrongPolicy(pol, variable, "its decision must be allow")
+			return nil, p.wrongPolicy(pol, variable, "its decision must be allow")
 		}
 		if !emptyRules(pol, "require") || !emptyRules(pol, "exclude") {
-			return nil, wrongPolicy(pol, variable, "it must have nothing in require or exclude")
+			return nil, p.wrongPolicy(pol, variable, "it must have nothing in require or exclude")
 		}
 		return pol, nil
 	}
@@ -100,9 +102,96 @@ func sharedPolicy(all []rawApp, variable, id string) (rawApp, error) {
 		spinup.ErrRefused, variable, id)
 }
 
-// wrongPolicy names the setting, the policy and the rule. It never prints the
-// policy's contents, which hold people's addresses.
-func wrongPolicy(pol rawApp, variable, rule string) error {
-	return fmt.Errorf("%w: cloudflare: %s names policy %q (%s), which is not the expected shape: %s — neither shared policy is used until this is put right",
-		spinup.ErrRefused, variable, appStr(pol, "name"), appStr(pol, "id"), rule)
+// wrongPolicy names the setting, the policy, the rule it breaks and the kinds of
+// rule it holds. It never prints a value from inside a rule: those are people's
+// addresses, and ids and claims that describe how they sign in.
+func (p *AccessProvisioner) wrongPolicy(pol rawApp, variable, rule string) error {
+	return fmt.Errorf("%w: cloudflare: %s names policy %q (%s), which is not the expected shape: %s (found %s) — neither shared policy is used until this is put right",
+		spinup.ErrRefused, variable, appStr(pol, "name"), appStr(pol, "id"), rule, describeRules(pol, p.cfg.GroupID))
+}
+
+// ruleKinds are Cloudflare's documented Access rule kinds, and the only text
+// from inside a rule that describeRules prints. Two are listed in both of the
+// spellings Cloudflare uses.
+var ruleKinds = map[string]bool{
+	"any_valid_service_token":   true,
+	"auth_context":              true,
+	"auth_method":               true,
+	"azureAD":                   true,
+	"azure_ad":                  true,
+	"certificate":               true,
+	"cloudflare_account_member": true,
+	"common_name":               true,
+	"device_posture":            true,
+	"email":                     true,
+	"email_domain":              true,
+	"email_list":                true,
+	"everyone":                  true,
+	"external_evaluation":       true,
+	"geo":                       true,
+	"github-organization":       true,
+	"github_organization":       true,
+	"group":                     true,
+	"gsuite":                    true,
+	"ip":                        true,
+	"ip_list":                   true,
+	"linked_app_token":          true,
+	"login_method":              true,
+	"oidc":                      true,
+	"okta":                      true,
+	"saml":                      true,
+	"service_token":             true,
+	"service_token_tag":         true,
+	"user_risk_score":           true,
+}
+
+// describeRules counts a policy's rules by kind, such as "include: 1 email,
+// 1 login_method; require: none; exclude: none".
+func describeRules(pol rawApp, group string) string {
+	var parts []string
+	for _, field := range []string{"include", "require", "exclude"} {
+		parts = append(parts, field+": "+describeRuleList(pol[field], group))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func describeRuleList(v any, group string) string {
+	if v == nil {
+		return "none"
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return "unreadable"
+	}
+	if len(list) == 0 {
+		return "none"
+	}
+	counts := map[string]int{}
+	for _, raw := range list {
+		counts[describeRule(raw, group)]++
+	}
+	var out []string
+	for _, kind := range slices.Sorted(maps.Keys(counts)) {
+		out = append(out, fmt.Sprintf("%d %s", counts[kind], kind))
+	}
+	return strings.Join(out, ", ")
+}
+
+// describeRule names one rule's kind. It adds a note where the kind is an
+// expected one and the reason for the refusal is inside the rule.
+func describeRule(raw any, group string) string {
+	key, body, ok := soleRule(map[string]any{"include": []any{raw}})
+	switch {
+	case !ruleKinds[key]:
+		return "unrecognised"
+	case !ok:
+		return key + " (unreadable)"
+	case key == "group" && group != "" && mapStr(body, "id") == group:
+		return "group (the members group)"
+	case key == "group" && group != "":
+		return "group (not the members group)"
+	case key == "email" && (len(body) != 1 || strings.Count(mapStr(body, "email"), "@") != 1):
+		return "email (not one plain address)"
+	}
+	return key
 }
