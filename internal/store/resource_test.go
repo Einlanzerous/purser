@@ -293,7 +293,7 @@ func TestTeardownWalk_MarksRowsRemovedOverRealSQL(t *testing.T) {
 			t.Fatalf("seed %s: %v", k, err)
 		}
 	}
-	svc := spinup.New(st, spinup.NewRegistry(
+	svc := newSpinup(st, spinup.NewRegistry(
 		&tearProv{kind: model.ResourceDNSRecord},
 		&tearProv{kind: model.ResourceAccessApp},
 		&tearProv{kind: model.ResourceTunnelRoute},
@@ -346,7 +346,7 @@ func TestTeardownWalk_AFailedRemovalLeavesTheRowActive(t *testing.T) {
 	if _, err := st.UpsertServiceResource(ctx, dnsRow(host)); err != nil {
 		t.Fatal(err)
 	}
-	svc := spinup.New(st, spinup.NewRegistry(
+	svc := newSpinup(st, spinup.NewRegistry(
 		&tearProv{kind: model.ResourceDNSRecord, err: errors.New("cloudflare: 500")},
 	))
 
@@ -392,7 +392,7 @@ func TestPrune_MarksOnlyTheOrphanRemoved(t *testing.T) {
 	}
 	// The DNS provisioner reports what the row already says, so the additive pass
 	// lands and does not hold the prune back.
-	svc := spinup.New(st, spinup.NewRegistry(
+	svc := newSpinup(st, spinup.NewRegistry(
 		&tearProv{kind: model.ResourceTunnelRoute},
 		&tearProv{kind: model.ResourceAccessApp},
 		&presentProv{tearProv: tearProv{kind: model.ResourceDNSRecord}, externalID: "id-dns_record"},
@@ -442,4 +442,10 @@ type presentProv struct {
 
 func (p *presentProv) Inspect(context.Context, spinup.Target) (spinup.State, error) {
 	return spinup.State{Exists: true, Matches: true, ExternalID: p.externalID, Detail: "already correct"}, nil
+}
+
+// newSpinup is spinup.New with a usable lock list that names none of the hosts
+// these tests use.
+func newSpinup(st spinup.Store, reg *spinup.Registry, opts ...spinup.Option) *spinup.Service {
+	return spinup.New(st, reg, append([]spinup.Option{spinup.WithLockList(spinup.ParseLockList("locked.example.com"))}, opts...)...)
 }

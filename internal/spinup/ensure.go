@@ -64,6 +64,7 @@ type Service struct {
 	store    Store
 	registry *Registry
 	tunnels  TunnelSet
+	locks    LockList
 }
 
 // Option customizes a Service at construction.
@@ -74,6 +75,13 @@ type Option func(*Service)
 // correct answer for a deployment that has set no tunnel id.
 func WithTunnels(ts TunnelSet) Option {
 	return func(s *Service) { s.tunnels = ts }
+}
+
+// WithLockList supplies the owner-only hostnames. Without it the list is
+// unusable and only AccessSelf specs can be stood up, which is the closed
+// default.
+func WithLockList(l LockList) Option {
+	return func(s *Service) { s.locks = l }
 }
 
 // New builds a spin-up Service.
@@ -488,19 +496,34 @@ func (s *Service) Ensure(ctx context.Context, req Request) (*Result, error) {
 	// place. KindOrder is an apply order, so a dependency has always been
 	// decided by the time its dependent is reached.
 	done := make(map[model.ResourceKind]StepFinding, len(model.KindOrder))
+	// Decided from configuration and the spec alone, so it is known before the
+	// first step: a forbidden shape publishes nothing, the ingress route
+	// included.
+	locked := s.locks.Check(spec.Hostname, spec.Access)
 	for _, kind := range model.KindOrder {
 		rec, hasRec := active[kind]
 		var f StepFinding
-		if !spec.callsFor(kind) {
-			f = notApplicable(kind, spec, rec, hasRec, s.registry, req.Prune)
-			if hasRec && rec.ServiceKey != spec.Key {
+		unmet := unmetDeps(spec, kind, done)
+		if locked != nil || (kind == model.ResourceDNSRecord && accessUnsettled(done)) {
+			unmet = withAccess(unmet)
+		}
+		switch {
+		case kind == model.ResourceAccessApp && locked != nil:
+			f = s.lockedStep(rec, locked)
+		case !spec.callsFor(kind):
+			if kind == model.ResourceAccessApp {
+				f = s.noAccessStep(ctx, target, rec, hasRec, req.Prune)
+			} else {
+				f = notApplicable(kind, spec, rec, hasRec, s.registry, req.Prune)
+			}
+			if hasRec && rec.ServiceKey != spec.Key && f.settledAbsence() {
 				// Only reachable under a permitted reassignment — any other
 				// owner refused above — so this is the previous owner's orphan,
 				// and it moves with the hostname.
 				f, active[kind] = s.rebindOrphan(ctx, target, kind, rec, f, req.Apply)
 			}
-		} else {
-			f = s.ensureOne(ctx, target, kind, rec, hasRec, req.Apply, unmetDeps(spec, kind, done))
+		default:
+			f = s.ensureOne(ctx, target, kind, rec, hasRec, req.Apply, unmet)
 		}
 		done[kind] = f
 	}
@@ -520,7 +543,11 @@ func (s *Service) Ensure(ctx context.Context, req Request) (*Result, error) {
 			if done[kind].Status != StepPrune {
 				continue
 			}
-			done[kind] = s.pruneOne(ctx, target, kind, active[kind], done[kind], req.Apply, unmetPruneDeps(spec, done))
+			unmet := unmetPruneDeps(spec, done)
+			if locked != nil || accessUnsettled(done) {
+				unmet = withAccess(unmet)
+			}
+			done[kind] = s.pruneOne(ctx, target, kind, active[kind], done[kind], req.Apply, unmet)
 		}
 	}
 
@@ -533,6 +560,90 @@ func (s *Service) Ensure(ctx context.Context, req Request) (*Result, error) {
 		res.Findings = append(res.Findings, done[kind])
 	}
 	return res, nil
+}
+
+// accessUnsettled reports that the Access step ended without establishing who
+// may reach the hostname: it was refused, could not be read, or could not be
+// asked. No shape publishes or repoints DNS on top of that. A bookmark is
+// otherwise not a DNS prerequisite, but "an application is already there and is
+// not what the spec says" is not a missing tile: pointing the record somewhere
+// else could take the hostname out from behind its gate.
+func accessUnsettled(done map[model.ResourceKind]StepFinding) bool {
+	switch done[model.ResourceAccessApp].Status {
+	case StepRefused, StepUnknown, StepUnavailable:
+		return true
+	}
+	return false
+}
+
+// withAccess adds the Access step to a list of unmet prerequisites, once.
+func withAccess(unmet []model.ResourceKind) []model.ResourceKind {
+	for _, k := range unmet {
+		if k == model.ResourceAccessApp {
+			return unmet
+		}
+	}
+	return append(unmet, model.ResourceAccessApp)
+}
+
+// lockedStep is the Access step of a spec the lock list forbids. Nothing is
+// read and nothing is written.
+func (s *Service) lockedStep(rec model.ServiceResource, locked error) StepFinding {
+	f := StepFinding{Kind: model.ResourceAccessApp, DisplayName: string(model.ResourceAccessApp), ExternalID: rec.ExternalID}
+	if p, ok := s.registry.Get(model.ResourceAccessApp); ok {
+		f.DisplayName = p.DisplayName()
+	}
+	f.Status, f.Err = StepRefused, locked.Error()
+	if IsUnavailable(locked) {
+		f.Status = StepUnavailable
+	}
+	return f
+}
+
+// noAccessStep is the Access step of an `--access none` spec (SERV-509).
+//
+// The spec does not call for an application, but that is not a reason to skip
+// looking: saying "none" about a hostname that has one, and then pruning it,
+// deletes the gate while the hostname stays live. So the step is read, and
+// refused when anything gates the hostname.
+func (s *Service) noAccessStep(ctx context.Context, t Target, rec model.ServiceResource, hasRec, prune bool) StepFinding {
+	kind := model.ResourceAccessApp
+	prov, ok := s.registry.Get(kind)
+	if !ok {
+		return notApplicable(kind, t.Spec, rec, hasRec, s.registry, prune)
+	}
+	f := StepFinding{Kind: kind, DisplayName: prov.DisplayName(), ExternalID: rec.ExternalID}
+	t.RecordedID = rec.ExternalID
+	state, err := prov.Inspect(ctx, t)
+	switch {
+	case IsUnavailable(err):
+		f.Status, f.Err = StepUnavailable, err.Error()
+	case IsRefused(err):
+		f.Status, f.Err = StepRefused, err.Error()
+	case err != nil:
+		f.Status, f.Err = StepUnknown, err.Error()
+	case state.Exists:
+		f.Status, f.Detail, f.ExternalID = StepRefused, state.Detail, state.ExternalID
+		f.Err = fmt.Sprintf("%s: an Access application is in front of %s, and provision-service never removes a gate. `purser teardown-service` removes the service, hostname first; an application Purser did not create is removed in the Cloudflare dashboard",
+			ErrRefused, t.Spec.Hostname)
+	default:
+		f = notApplicable(kind, t.Spec, rec, hasRec, s.registry, prune)
+		if state.Detail != "" {
+			f.Detail += "; " + state.Detail
+		}
+	}
+	return f
+}
+
+// settledAbsence reports a verdict under which a previous owner's row may move
+// with the hostname: the spec does not call for the kind and nothing stands in
+// the way.
+func (f StepFinding) settledAbsence() bool {
+	switch f.Status {
+	case StepSkipped, StepOrphaned, StepPrune:
+		return true
+	}
+	return false
 }
 
 // ErrReassignFromSelf is a request naming the spec's own service as the one a
@@ -738,7 +849,16 @@ func (s *Service) pruneOne(ctx context.Context, t Target, kind model.ResourceKin
 		return f // still StepPrune: this is what --apply would remove
 	}
 
-	rm, err := prov.Teardown(ctx, t, rec)
+	var rm Removal
+	var err error
+	if kind == model.ResourceAccessApp {
+		// provision-service never deletes an application. This line is only
+		// reached once noAccessStep read that the recorded one is gone, so what
+		// is left to prune is Purser's row.
+		rm.Detail = fmt.Sprintf("the application is already gone%s — cleared Purser's record of it, deleting nothing", prunedTarget(rec))
+	} else {
+		rm, err = prov.Teardown(ctx, t, rec)
+	}
 	switch {
 	case IsUnavailable(err):
 		f.Status, f.Err = StepUnavailable, err.Error()
@@ -809,7 +929,7 @@ func notApplicable(kind model.ResourceKind, spec ServiceSpec, rec model.ServiceR
 	f.ExternalID = rec.ExternalID
 	if !prune {
 		f.Status = StepOrphaned
-		f.Detail = fmt.Sprintf("%s, but Purser recorded one here on an earlier run and has not removed it — it is presumably still live", f.Detail)
+		f.Detail = fmt.Sprintf("%s, but Purser recorded one here on an earlier run and has not removed it — %s", f.Detail, orphanState(kind))
 		return f
 	}
 	// No ownership branch here: checkSpecOwnership has already refused the
@@ -820,6 +940,16 @@ func notApplicable(kind model.ResourceKind, spec ServiceSpec, rec model.ServiceR
 	f.Status = StepPrune
 	f.Detail = fmt.Sprintf("%s, and Purser recorded one here on an earlier run%s", f.Detail, prunedTarget(rec))
 	return f
+}
+
+// orphanState says what is known about an orphan. A route or a record is not
+// read, so it is presumed live; an orphaned application can only be reached
+// after a read found none covering the hostname and the recorded id gone.
+func orphanState(kind model.ResourceKind) string {
+	if kind == model.ResourceAccessApp {
+		return "no application is there now, so only the record is left"
+	}
+	return "it is presumably still live"
 }
 
 // prunedTarget names the recorded resource, since on this line there is no

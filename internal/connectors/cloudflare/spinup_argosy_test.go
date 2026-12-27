@@ -87,12 +87,15 @@ func liveBookmark(logo string) map[string]any {
 func argosyEdge(t *testing.T, z *fakeZone, apps *accessAPI, logoClient *http.Client, logos LogoResolver) (*spinup.Service, *memStore) {
 	t.Helper()
 	access := newAccessWithBase(t, apps.server(t).URL, AccessConfig{
-		APIToken:   "cf_token",
-		AccountID:  "acct123",
-		GroupID:    "group123",
-		GroupName:  "zerogravity-members",
-		LogoClient: logoClient,
-		Logos:      logos,
+		APIToken:  "cf_token",
+		AccountID: "acct123",
+		GroupID:   "group123",
+		// The fake account's shared policies name testGroup, so the members one
+		// is not verifiable here and a gated spec reaches the list read.
+		SelfPolicyID:    testSelfPolicy,
+		MembersPolicyID: testMembersPolicy,
+		LogoClient:      logoClient,
+		Logos:           logos,
 	})
 	// The tunnel provisioner is registered even though a direct spec never calls
 	// for it. That is the point: the step is reported as `skipped` rather than
@@ -103,7 +106,7 @@ func argosyEdge(t *testing.T, z *fakeZone, apps *accessAPI, logoClient *http.Cli
 		APIToken: "cf_token", AccountID: "acct123",
 	})
 	st := newMemStore()
-	svc := spinup.New(st, spinup.NewRegistry(dnsFor(t, z), access, tunnel))
+	svc := newSpinup(st, spinup.NewRegistry(dnsFor(t, z), access, tunnel))
 	return svc, st
 }
 
@@ -363,26 +366,28 @@ func TestArgosy_SecondRunIsAllOKAndPendingIsZero(t *testing.T) {
 	}
 }
 
-// The DNS step is last so a hostname is never published in front of a gate that
-// did not land — but a *bookmark* is deliberately not a prerequisite, because
-// its absence costs an icon and not a gate. Argosy is the case that proves it:
-// with the Access API refusing every call, the record still publishes.
-func TestArgosy_ABrokenBookmarkDoesNotHoldBackDNS(t *testing.T) {
+// An Access list that could not be read is not "no application", for a bookmark
+// either: there may be a gate at this hostname, and publishing or repointing the
+// record could take it out from behind it (SERV-509). A bookmark whose *tile*
+// fails to write still publishes — TestEnsure_BookmarkAccessFailureDoesNotBlockDNS.
+func TestArgosy_AnUnreadableAccessListHoldsDNSForABookmarkToo(t *testing.T) {
 	ctx := context.Background()
 	z := newZone()
 	apps := &accessAPI{listStatus: 500}
 	svc, _ := argosyEdge(t, z, apps, nil, nil)
 
-	plan, err := svc.Ensure(ctx, spinup.Request{Spec: argosySpec("")})
+	res, err := svc.Ensure(ctx, spinup.Request{Spec: argosySpec(""), Apply: true})
 	if err != nil {
-		t.Fatalf("plan: %v", err)
+		t.Fatalf("apply: %v", err)
 	}
-	if f := findingFor(t, plan, model.ResourceAccessApp); f.Status != spinup.StepUnknown {
+	if f := findingFor(t, res, model.ResourceAccessApp); f.Status != spinup.StepUnknown {
 		t.Fatalf("a failed read is unknown, never absent, got %s", f.Status)
 	}
-	f := findingFor(t, plan, model.ResourceDNSRecord)
-	if f.Status != spinup.StepCreate {
-		t.Errorf("a bookmark is not a gate, so DNS is not held behind it — want create, got %s (%s)", f.Status, f.Detail)
+	if f := findingFor(t, res, model.ResourceDNSRecord); f.Status != spinup.StepBlocked {
+		t.Errorf("want DNS blocked, got %s (%s)", f.Status, f.Detail)
+	}
+	if z.writes() != 0 || len(apps.writes) != 0 {
+		t.Errorf("nothing may be written: zone %v, access %v", z.callLog(), apps.writes)
 	}
 }
 
@@ -418,4 +423,10 @@ func TestArgosy_AGatedServiceHoldsDNSWhenAccessIsUnreadable(t *testing.T) {
 	if z.writes() != 0 {
 		t.Errorf("a blocked DNS step must not write: %v", z.callLog())
 	}
+}
+
+// newSpinup is spinup.New with a usable lock list that names none of the hosts
+// these tests use.
+func newSpinup(st spinup.Store, reg *spinup.Registry, opts ...spinup.Option) *spinup.Service {
+	return spinup.New(st, reg, append([]spinup.Option{spinup.WithLockList(spinup.ParseLockList("locked.example.com"))}, opts...)...)
 }

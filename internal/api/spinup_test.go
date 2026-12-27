@@ -93,7 +93,7 @@ func (p *stubProv) Teardown(context.Context, spinup.Target, model.ServiceResourc
 func spinupServer(t *testing.T) (*httptest.Server, *memStore) {
 	t.Helper()
 	st := newMemStore()
-	svc := spinup.New(st, spinup.NewRegistry(
+	svc := newSpinup(st, spinup.NewRegistry(
 		&stubProv{kind: model.ResourceDNSRecord},
 		&stubProv{kind: model.ResourceAccessApp},
 		&stubProv{kind: model.ResourceTunnelRoute},
@@ -308,7 +308,7 @@ func TestSpinup_AWarningSurvivesTheHTTPPath(t *testing.T) {
 	const note = "another writer changed the shared configuration at the same time"
 	st := newMemStore()
 	dns := &stubProv{kind: model.ResourceDNSRecord, absent: true, warning: note}
-	svc := spinup.New(st, spinup.NewRegistry(
+	svc := newSpinup(st, spinup.NewRegistry(
 		dns,
 		&stubProv{kind: model.ResourceAccessApp},
 		&stubProv{kind: model.ResourceTunnelRoute},
@@ -393,7 +393,7 @@ func TestSpinup_PaddedEnumsAreAccepted(t *testing.T) {
 // (PRSR-31). `needs_attention` is the field that tells them apart, computed from
 // the same list the CLI's exit code uses.
 func TestSpinup_NeedsAttentionSeparatesUnconfiguredFromAlreadyCorrect(t *testing.T) {
-	unconfigured := spinup.New(newMemStore(), spinup.NewRegistry(
+	unconfigured := newSpinup(newMemStore(), spinup.NewRegistry(
 		spinup.NewUnavailable(model.ResourceDNSRecord, "DNS record", "set PURSER_CF_ZONE_ID"),
 		&stubProv{kind: model.ResourceAccessApp},
 		&stubProv{kind: model.ResourceTunnelRoute},
@@ -442,7 +442,7 @@ func TestSpinup_PruneDefaultsOffAndNeedsApply(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			st := newMemStore()
 			prov := &stubProv{kind: model.ResourceTunnelRoute}
-			svc := spinup.New(st, spinup.NewRegistry(
+			svc := newSpinup(st, spinup.NewRegistry(
 				&stubProv{kind: model.ResourceDNSRecord},
 				&stubProv{kind: model.ResourceAccessApp},
 				prov,
@@ -515,7 +515,7 @@ func TestSpinup_PrunedIsEchoed(t *testing.T) {
 func TestSpinup_PruningAnotherServicesHostnameIs409(t *testing.T) {
 	st := newMemStore()
 	prov := &stubProv{kind: model.ResourceTunnelRoute}
-	svc := spinup.New(st, spinup.NewRegistry(
+	svc := newSpinup(st, spinup.NewRegistry(
 		&stubProv{kind: model.ResourceDNSRecord},
 		&stubProv{kind: model.ResourceAccessApp},
 		prov,
@@ -667,5 +667,28 @@ func TestSpinup_ReassignFromSelfIs400(t *testing.T) {
 	})
 	if code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400: %v", code, body)
+	}
+}
+
+// newSpinup is spinup.New with a usable lock list that names none of the hosts
+// these tests use.
+func newSpinup(st spinup.Store, reg *spinup.Registry, opts ...spinup.Option) *spinup.Service {
+	return spinup.New(st, reg, append([]spinup.Option{spinup.WithLockList(spinup.ParseLockList("locked.example.com"))}, opts...)...)
+}
+
+// An omitted access is owner only over HTTP exactly as on the CLI: both get it
+// from ServiceSpec.Normalized (SERV-509).
+func TestSpinup_OmittedAccessIsSelf(t *testing.T) {
+	srv, _ := spinupServer(t)
+	code, body := postSpinup(t, srv, map[string]any{
+		"service": "argosy", "hostname": "argosy.zerogravity.industries",
+		"mode": "direct", "upstream": "100.64.0.7",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("status %d: %v", code, body)
+	}
+	spec, ok := body["spec"].(map[string]any)
+	if !ok || spec["access"] != "self" {
+		t.Errorf("spec = %v, want access self", body["spec"])
 	}
 }

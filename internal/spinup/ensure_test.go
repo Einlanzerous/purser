@@ -207,7 +207,7 @@ func TestEnsure_DryRunTouchesNothing(t *testing.T) {
 	dns := absent(model.ResourceDNSRecord, "rec-1")
 	app := absent(model.ResourceAccessApp, "app-1")
 	st := newStore()
-	svc := New(st, NewRegistry(dns, app))
+	svc := newTestService(st, NewRegistry(dns, app))
 
 	res, err := svc.Ensure(context.Background(), Request{Spec: directSpec()})
 	if err != nil {
@@ -239,7 +239,7 @@ func TestEnsure_DryRunTouchesNothing(t *testing.T) {
 func TestEnsure_ApplyMatchesThePlan(t *testing.T) {
 	spec := directSpec()
 
-	plan, err := New(newStore(), NewRegistry(
+	plan, err := newTestService(newStore(), NewRegistry(
 		absent(model.ResourceDNSRecord, "rec-1"), absent(model.ResourceAccessApp, "app-1"),
 	)).Ensure(context.Background(), Request{Spec: spec})
 	if err != nil {
@@ -248,7 +248,7 @@ func TestEnsure_ApplyMatchesThePlan(t *testing.T) {
 
 	dns, app := absent(model.ResourceDNSRecord, "rec-1"), absent(model.ResourceAccessApp, "app-1")
 	st := newStore()
-	applied, err := New(st, NewRegistry(dns, app)).Ensure(context.Background(), Request{Spec: spec, Apply: true})
+	applied, err := newTestService(st, NewRegistry(dns, app)).Ensure(context.Background(), Request{Spec: spec, Apply: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestEnsure_AdoptsAnExistingDeployment(t *testing.T) {
 	dns := present(model.ResourceDNSRecord, "rec-1", "zone-1")
 	app := present(model.ResourceAccessApp, "app-1", "acct-1")
 	st := newStore()
-	svc := New(st, NewRegistry(dns, app))
+	svc := newTestService(st, NewRegistry(dns, app))
 
 	res, err := svc.Ensure(context.Background(), Request{Spec: directSpec(), Apply: true})
 	if err != nil {
@@ -316,7 +316,7 @@ func TestEnsure_FailedInspectIsUnknownAndDoesNotAct(t *testing.T) {
 	app := absent(model.ResourceAccessApp, "app-1")
 	st := newStore()
 
-	res, err := New(st, NewRegistry(dns, app)).Ensure(context.Background(),
+	res, err := newTestService(st, NewRegistry(dns, app)).Ensure(context.Background(),
 		Request{Spec: directSpec(), Apply: true})
 	if err != nil {
 		t.Fatal(err)
@@ -347,7 +347,7 @@ func TestEnsure_PerStepFailureDoesNotAbort(t *testing.T) {
 	app := absent(model.ResourceAccessApp, "app-1")
 	dns := absent(model.ResourceDNSRecord, "rec-1")
 
-	res, err := New(newStore(), NewRegistry(route, app, dns), WithTunnels(prodTunnels())).
+	res, err := newTestService(newStore(), NewRegistry(route, app, dns), WithTunnels(prodTunnels())).
 		Ensure(context.Background(), Request{Spec: tunnelledSpec(), Apply: true})
 	if err != nil {
 		t.Fatalf("a connector failure must be a finding, not an error: %v", err)
@@ -378,7 +378,7 @@ func TestEnsure_GatedAccessFailureBlocksDNS(t *testing.T) {
 	spec.Access = AccessGated // direct, so the route is out of the picture
 	st := newStore()
 
-	res, err := New(st, NewRegistry(app, dns)).Ensure(context.Background(), Request{Spec: spec, Apply: true})
+	res, err := newTestService(st, NewRegistry(app, dns)).Ensure(context.Background(), Request{Spec: spec, Apply: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +409,7 @@ func TestEnsure_UnavailableOrUnknownDependencyBlocksDNS(t *testing.T) {
 	t.Run("unavailable, in the preview", func(t *testing.T) {
 		app := NewUnavailable(model.ResourceAccessApp, "Access application", "set PURSER_CF_API_TOKEN to enable")
 		dns := absent(model.ResourceDNSRecord, "rec-1")
-		res, err := New(newStore(), NewRegistry(app, dns)).Ensure(context.Background(), Request{Spec: spec})
+		res, err := newTestService(newStore(), NewRegistry(app, dns)).Ensure(context.Background(), Request{Spec: spec})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -420,7 +420,7 @@ func TestEnsure_UnavailableOrUnknownDependencyBlocksDNS(t *testing.T) {
 	t.Run("unknown", func(t *testing.T) {
 		app := &fakeProv{kind: model.ResourceAccessApp, inspectErr: errors.New("502 from the api")}
 		dns := absent(model.ResourceDNSRecord, "rec-1")
-		res, err := New(newStore(), NewRegistry(app, dns)).Ensure(context.Background(), Request{Spec: spec, Apply: true})
+		res, err := newTestService(newStore(), NewRegistry(app, dns)).Ensure(context.Background(), Request{Spec: spec, Apply: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -440,7 +440,7 @@ func TestEnsure_BookmarkAccessFailureDoesNotBlockDNS(t *testing.T) {
 	app := &fakeProv{kind: model.ResourceAccessApp, ensureErr: errors.New("logo fetch failed")}
 	dns := absent(model.ResourceDNSRecord, "rec-1")
 
-	res, err := New(newStore(), NewRegistry(app, dns)).
+	res, err := newTestService(newStore(), NewRegistry(app, dns)).
 		Ensure(context.Background(), Request{Spec: directSpec(), Apply: true}) // bookmark
 	if err != nil {
 		t.Fatal(err)
@@ -462,7 +462,7 @@ func TestEnsure_BlockingDoesNotHideAnAlreadyPublishedRecord(t *testing.T) {
 	spec.Access = AccessGated
 	st := newStore()
 
-	res, err := New(st, NewRegistry(app, dns)).Ensure(context.Background(), Request{Spec: spec, Apply: true})
+	res, err := newTestService(st, NewRegistry(app, dns)).Ensure(context.Background(), Request{Spec: spec, Apply: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +481,7 @@ func TestEnsure_Unavailable(t *testing.T) {
 		"set PURSER_CF_API_TOKEN to enable")
 	// No DNS provisioner registered at all — a step this spec calls for that
 	// this build cannot take.
-	res, err := New(newStore(), NewRegistry(stub)).Ensure(context.Background(),
+	res, err := newTestService(newStore(), NewRegistry(stub)).Ensure(context.Background(),
 		Request{Spec: directSpec(), Apply: true})
 	if err != nil {
 		t.Fatal(err)
@@ -509,7 +509,7 @@ func TestEnsure_AppliedNotRecorded(t *testing.T) {
 	st := newStore()
 	st.failUpsert = errors.New("connection reset")
 
-	res, err := New(st, NewRegistry(dns, app)).Ensure(context.Background(),
+	res, err := newTestService(st, NewRegistry(dns, app)).Ensure(context.Background(),
 		Request{Spec: directSpec(), Apply: true})
 	if err != nil {
 		t.Fatal(err)
@@ -534,7 +534,7 @@ func TestEnsure_AdoptRecordFailureIsFailed(t *testing.T) {
 	st := newStore()
 	st.failUpsert = errors.New("connection reset")
 
-	res, err := New(st, NewRegistry(dns)).Ensure(context.Background(),
+	res, err := newTestService(st, NewRegistry(dns)).Ensure(context.Background(),
 		Request{Spec: func() ServiceSpec { s := directSpec(); s.Access = AccessNone; return s }(), Apply: true})
 	if err != nil {
 		t.Fatal(err)
@@ -549,7 +549,7 @@ func TestEnsure_AdoptRecordFailureIsFailed(t *testing.T) {
 // rather than omitted, so "nothing about the tunnel" never has to be
 // interpreted.
 func TestEnsure_SkipsTheStepsTheSpecDoesNotCallFor(t *testing.T) {
-	res, err := New(newStore(), NewRegistry(
+	res, err := newTestService(newStore(), NewRegistry(
 		absent(model.ResourceDNSRecord, "rec-1"),
 		absent(model.ResourceAccessApp, "app-1"),
 		absent(model.ResourceTunnelRoute, ""),
@@ -579,7 +579,7 @@ func TestEnsure_RecordedButNoLongerCalledForIsOrphaned(t *testing.T) {
 		ParentID:   "aef21667-03ce-45d3-b83c-d634822661cd",
 	})
 
-	res, err := New(st, NewRegistry(absent(model.ResourceDNSRecord, "rec-1"),
+	res, err := newTestService(st, NewRegistry(absent(model.ResourceDNSRecord, "rec-1"),
 		absent(model.ResourceAccessApp, "app-1"))).
 		Ensure(context.Background(), Request{Spec: directSpec()})
 	if err != nil {
@@ -602,7 +602,7 @@ func TestEnsure_RemovedRecordDoesNotCountAsRecorded(t *testing.T) {
 		ExternalID: "rec-1", ParentID: "zone-1", Status: model.ResourceRemoved,
 	})
 
-	res, err := New(st, NewRegistry(present(model.ResourceDNSRecord, "rec-1", "zone-1"))).
+	res, err := newTestService(st, NewRegistry(present(model.ResourceDNSRecord, "rec-1", "zone-1"))).
 		Ensure(context.Background(), Request{Spec: spec})
 	if err != nil {
 		t.Fatal(err)
@@ -621,7 +621,7 @@ func TestEnsure_ResolvesTheTunnelOnceForEveryStep(t *testing.T) {
 	}
 	route, app, dns := spy(model.ResourceTunnelRoute), spy(model.ResourceAccessApp), spy(model.ResourceDNSRecord)
 
-	if _, err := New(newStore(), NewRegistry(route, app, dns), WithTunnels(prodTunnels())).
+	if _, err := newTestService(newStore(), NewRegistry(route, app, dns), WithTunnels(prodTunnels())).
 		Ensure(context.Background(), Request{Spec: tunnelledSpec()}); err != nil {
 		t.Fatal(err)
 	}
@@ -645,7 +645,7 @@ func TestEnsure_UnresolvableTunnelRefusesBeforeAnyCall(t *testing.T) {
 
 	spec := tunnelledSpec()
 	spec.Tunnel = TunnelDev // real tunnel, no id wired yet (PRSR-33)
-	_, err := New(newStore(), NewRegistry(route, dns), WithTunnels(prodTunnels())).
+	_, err := newTestService(newStore(), NewRegistry(route, dns), WithTunnels(prodTunnels())).
 		Ensure(context.Background(), Request{Spec: spec, Apply: true})
 	if err == nil {
 		t.Fatal("want a refusal for an unconfigured tunnel")
@@ -665,7 +665,7 @@ func TestEnsure_InvalidSpecRefusedBeforeAnyCall(t *testing.T) {
 	spec := directSpec()
 	spec.Mode = ""
 
-	if _, err := New(newStore(), NewRegistry(dns)).Ensure(context.Background(),
+	if _, err := newTestService(newStore(), NewRegistry(dns)).Ensure(context.Background(),
 		Request{Spec: spec, Apply: true}); err == nil {
 		t.Fatal("want a validation error")
 	}
@@ -681,7 +681,7 @@ func TestEnsure_RecordReadFailureIsAnError(t *testing.T) {
 	st.failList = errors.New("db down")
 	dns := absent(model.ResourceDNSRecord, "rec-1")
 
-	if _, err := New(st, NewRegistry(dns)).Ensure(context.Background(),
+	if _, err := newTestService(st, NewRegistry(dns)).Ensure(context.Background(),
 		Request{Spec: directSpec()}); err == nil {
 		t.Fatal("want an error when Purser's own records can't be read")
 	}
@@ -715,7 +715,7 @@ func TestRegistry_UnknownKindPanics(t *testing.T) {
 // unconfigured deployment should look like — rather than panicking partway
 // through a spec.
 func TestRegistry_NilIsEveryStepUnavailable(t *testing.T) {
-	res, err := New(newStore(), nil).Ensure(context.Background(), Request{Spec: directSpec(), Apply: true})
+	res, err := newTestService(newStore(), nil).Ensure(context.Background(), Request{Spec: directSpec(), Apply: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -735,7 +735,7 @@ func TestEnsure_RecordedButGoneUpstreamIsMissing(t *testing.T) {
 	})
 	dns := absent(model.ResourceDNSRecord, "rec-2")
 
-	res, err := New(st, NewRegistry(dns)).Ensure(context.Background(), Request{Spec: spec, Apply: true})
+	res, err := newTestService(st, NewRegistry(dns)).Ensure(context.Background(), Request{Spec: spec, Apply: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -758,7 +758,7 @@ func TestEnsure_PartialResourceKeepsTheKnownID(t *testing.T) {
 	spec := func() ServiceSpec { s := directSpec(); s.Access = AccessNone; return s }()
 	st := newStore()
 
-	res, err := New(st, NewRegistry(dns)).Ensure(context.Background(), Request{Spec: spec, Apply: true})
+	res, err := newTestService(st, NewRegistry(dns)).Ensure(context.Background(), Request{Spec: spec, Apply: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -788,7 +788,7 @@ func TestEnsure_ReassignedHostnameIsAdopted(t *testing.T) {
 	})
 	dns := present(model.ResourceDNSRecord, "rec-1", "zone-1")
 
-	res, err := New(st, NewRegistry(dns)).Ensure(context.Background(),
+	res, err := newTestService(st, NewRegistry(dns)).Ensure(context.Background(),
 		Request{Spec: spec, Apply: true, ReassignFrom: "argosy"})
 	if err != nil {
 		t.Fatal(err)
@@ -818,7 +818,7 @@ func TestEnsure_AnotherServicesHostnameIsRefusedBeforeAnyCall(t *testing.T) {
 		state:   State{Exists: true, Matches: false, ExternalID: "app-1", Detail: "gated by the members group"},
 		ensured: Resource{ExternalID: "app-1", Detail: "now a bookmark"}}
 	dns := present(model.ResourceDNSRecord, "rec-1", "zone-1")
-	svc := New(st, NewRegistry(app, dns))
+	svc := newTestService(st, NewRegistry(app, dns))
 
 	for _, apply := range []bool{false, true} {
 		_, err := svc.Ensure(context.Background(), Request{Spec: spec, Apply: apply})
@@ -848,7 +848,7 @@ func TestEnsure_ReassignFromTheWrongOwnerStillRefuses(t *testing.T) {
 	st.put(model.ServiceResource{ServiceKey: "argosy", Hostname: spec.Hostname, Kind: model.ResourceDNSRecord, ExternalID: "rec-1", ParentID: "zone-1"})
 	dns := present(model.ResourceDNSRecord, "rec-1", "zone-1")
 
-	_, err := New(st, NewRegistry(dns)).Ensure(context.Background(),
+	_, err := newTestService(st, NewRegistry(dns)).Ensure(context.Background(),
 		Request{Spec: spec, Apply: true, ReassignFrom: "lyceum"})
 	if !errors.Is(err, ErrHostnameNotThisService) {
 		t.Fatalf("want ErrHostnameNotThisService, got %v", err)
@@ -872,7 +872,7 @@ func TestEnsure_ReassignFromNothingIsAnOrdinaryRun(t *testing.T) {
 	st.put(model.ServiceResource{ServiceKey: "interlock", Hostname: spec.Hostname, Kind: model.ResourceDNSRecord, ExternalID: "rec-1", ParentID: "zone-1"})
 	dns := present(model.ResourceDNSRecord, "rec-1", "zone-1")
 
-	res, err := New(st, NewRegistry(dns)).Ensure(context.Background(),
+	res, err := newTestService(st, NewRegistry(dns)).Ensure(context.Background(),
 		Request{Spec: spec, Apply: true, ReassignFrom: "argosy"})
 	if err != nil {
 		t.Fatal(err)
@@ -886,7 +886,7 @@ func TestEnsure_ReassignFromNothingIsAnOrdinaryRun(t *testing.T) {
 func TestEnsure_ReassignFromSelfIsRefused(t *testing.T) {
 	spec := func() ServiceSpec { s := directSpec(); s.Key = "interlock"; return s }()
 	dns := present(model.ResourceDNSRecord, "rec-1", "zone-1")
-	_, err := New(newStore(), NewRegistry(dns)).Ensure(context.Background(),
+	_, err := newTestService(newStore(), NewRegistry(dns)).Ensure(context.Background(),
 		Request{Spec: spec, ReassignFrom: " Interlock "})
 	if !errors.Is(err, ErrReassignFromSelf) {
 		t.Fatalf("want ErrReassignFromSelf, got %v", err)
@@ -908,7 +908,7 @@ func TestEnsure_ReassignFromMovesOrphansToo(t *testing.T) {
 	st.put(model.ServiceResource{ServiceKey: "argosy", Hostname: spec.Hostname, Kind: model.ResourceAccessApp, ExternalID: "app-1"})
 	dns := present(model.ResourceDNSRecord, "rec-1", "zone-1")
 	app := &fakeProv{kind: model.ResourceAccessApp}
-	svc := New(st, NewRegistry(dns, app))
+	svc := newTestService(st, NewRegistry(dns, app))
 
 	plan, err := svc.Ensure(context.Background(), Request{Spec: spec, ReassignFrom: "argosy"})
 	if err != nil {
@@ -969,7 +969,7 @@ func TestEnsure_TwoPreviousOwnersNamesTheCollapseThatWorks(t *testing.T) {
 	st.put(model.ServiceResource{ServiceKey: "argosy", Hostname: spec.Hostname, Kind: model.ResourceDNSRecord, ExternalID: "rec-1", ParentID: "zone-1"})
 	st.put(model.ServiceResource{ServiceKey: "lyceum", Hostname: spec.Hostname, Kind: model.ResourceAccessApp, ExternalID: "app-1"})
 	dns := present(model.ResourceDNSRecord, "rec-1", "zone-1")
-	svc := New(st, NewRegistry(dns, &fakeProv{kind: model.ResourceAccessApp}))
+	svc := newTestService(st, NewRegistry(dns, &fakeProv{kind: model.ResourceAccessApp}))
 
 	for _, from := range []string{"", "argosy"} {
 		_, err := svc.Ensure(context.Background(), Request{Spec: spec, Apply: true, ReassignFrom: from})
@@ -1002,37 +1002,37 @@ func TestEnsure_TwoPreviousOwnersNamesTheCollapseThatWorks(t *testing.T) {
 // can still remove, rather than one that refuses both owners' teardowns.
 func TestEnsure_ReassignFromThenPruneRemovesTheOldOwnersOrphan(t *testing.T) {
 	spec := func() ServiceSpec { s := directSpec(); s.Access = AccessNone; s.Key = "interlock"; return s }()
-	seed := func(app *fakeProv) (*fakeStore, *Service) {
+	seed := func(route *fakeProv) (*fakeStore, *Service) {
 		st := newStore()
 		st.put(model.ServiceResource{ServiceKey: "argosy", Hostname: spec.Hostname, Kind: model.ResourceDNSRecord, ExternalID: "rec-1", ParentID: "zone-1"})
-		st.put(model.ServiceResource{ServiceKey: "argosy", Hostname: spec.Hostname, Kind: model.ResourceAccessApp, ExternalID: "app-1"})
-		return st, New(st, NewRegistry(present(model.ResourceDNSRecord, "rec-1", "zone-1"), app))
+		st.put(model.ServiceResource{ServiceKey: "argosy", Hostname: spec.Hostname, Kind: model.ResourceTunnelRoute, ParentID: "tunnel-1"})
+		return st, newTestService(st, NewRegistry(present(model.ResourceDNSRecord, "rec-1", "zone-1"), route))
 	}
 
-	app := &fakeProv{kind: model.ResourceAccessApp, removed: Removal{Detail: "deleted"}}
-	st, svc := seed(app)
+	route := &fakeProv{kind: model.ResourceTunnelRoute, removed: Removal{Detail: "deleted"}}
+	st, svc := seed(route)
 	res, err := svc.Ensure(context.Background(), Request{Spec: spec, Apply: true, Prune: true, ReassignFrom: "argosy"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f := wantStatus(t, res, model.ResourceAccessApp, StepPrune); !f.Applied {
+	if f := wantStatus(t, res, model.ResourceTunnelRoute, StepPrune); !f.Applied {
 		t.Error("the prune was not applied")
 	}
-	if app.teardowns != 1 {
-		t.Errorf("teardowns = %d, want 1", app.teardowns)
+	if route.teardowns != 1 {
+		t.Errorf("teardowns = %d, want 1", route.teardowns)
 	}
-	if row := st.rows[key(spec.Hostname, model.ResourceAccessApp)]; row.Status != model.ResourceRemoved {
+	if row := st.rows[key(spec.Hostname, model.ResourceTunnelRoute)]; row.Status != model.ResourceRemoved {
 		t.Errorf("row status = %q, want removed", row.Status)
 	}
 
-	failing := &fakeProv{kind: model.ResourceAccessApp, teardownErr: errors.New("upstream said no")}
+	failing := &fakeProv{kind: model.ResourceTunnelRoute, teardownErr: errors.New("upstream said no")}
 	st, svc = seed(failing)
 	res, err = svc.Ensure(context.Background(), Request{Spec: spec, Apply: true, Prune: true, ReassignFrom: "argosy"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantStatus(t, res, model.ResourceAccessApp, StepFailed)
-	if row := st.rows[key(spec.Hostname, model.ResourceAccessApp)]; row.Status != model.ResourceActive || row.ServiceKey != "interlock" {
+	wantStatus(t, res, model.ResourceTunnelRoute, StepFailed)
+	if row := st.rows[key(spec.Hostname, model.ResourceTunnelRoute)]; row.Status != model.ResourceActive || row.ServiceKey != "interlock" {
 		t.Errorf("after a failed prune the row is %s/%q, want active and the new owner's", row.Status, row.ServiceKey)
 	}
 	if _, err := svc.Teardown(context.Background(), TeardownRequest{ServiceKey: "interlock", Hostname: spec.Hostname}); err != nil {
@@ -1051,7 +1051,7 @@ func TestEnsure_MismatchIsAnUpdate(t *testing.T) {
 	}
 	spec := func() ServiceSpec { s := directSpec(); s.Access = AccessNone; return s }()
 
-	res, err := New(newStore(), NewRegistry(dns)).Ensure(context.Background(),
+	res, err := newTestService(newStore(), NewRegistry(dns)).Ensure(context.Background(),
 		Request{Spec: spec, Apply: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1121,7 +1121,7 @@ func TestEnsure_RefusedIsNotUnknown(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			route := &fakeProv{kind: model.ResourceTunnelRoute, inspectErr: tc.err}
 			st := newStore()
-			res, err := New(st, NewRegistry(route), WithTunnels(prodTunnels())).
+			res, err := newTestService(st, NewRegistry(route), WithTunnels(prodTunnels())).
 				Ensure(context.Background(), Request{Spec: tunnelledSpec(), Apply: true})
 			if err != nil {
 				t.Fatal(err)
@@ -1145,7 +1145,7 @@ func TestEnsure_RefusalOnTheWritePathIsAlsoRefused(t *testing.T) {
 		kind:      model.ResourceTunnelRoute,
 		ensureErr: fmt.Errorf("%w: the catch-all rule moved", ErrRefused),
 	}
-	res, err := New(newStore(), NewRegistry(route), WithTunnels(prodTunnels())).
+	res, err := newTestService(newStore(), NewRegistry(route), WithTunnels(prodTunnels())).
 		Ensure(context.Background(), Request{Spec: tunnelledSpec(), Apply: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1164,7 +1164,7 @@ func TestEnsure_RefusedBlocksDNSAndIsNotPending(t *testing.T) {
 	dns := absent(model.ResourceDNSRecord, "rec-1")
 	st := newStore()
 
-	res, err := New(st, NewRegistry(route, dns), WithTunnels(prodTunnels())).
+	res, err := newTestService(st, NewRegistry(route, dns), WithTunnels(prodTunnels())).
 		Ensure(context.Background(), Request{Spec: tunnelledSpec(), Apply: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1191,7 +1191,7 @@ func TestEnsure_CarriesAWarningFromAStepThatSucceeded(t *testing.T) {
 		kind:    model.ResourceTunnelRoute,
 		ensured: Resource{Detail: "routed to http://interlock:8080", Warning: "another writer changed the shared configuration"},
 	}
-	res, err := New(newStore(), NewRegistry(route), WithTunnels(prodTunnels())).
+	res, err := newTestService(newStore(), NewRegistry(route), WithTunnels(prodTunnels())).
 		Ensure(context.Background(), Request{Spec: tunnelledSpec(), Apply: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1229,7 +1229,7 @@ func TestNeedsAttention_ExcludesAnOrphanButNotTheRest(t *testing.T) {
 		Kind: model.ResourceAccessApp, ExternalID: "app-1", Status: model.ResourceActive,
 	})
 
-	res, err := New(st, NewRegistry(present(model.ResourceDNSRecord, "rec-1", "zone-1"))).
+	res, err := newTestService(st, NewRegistry(present(model.ResourceDNSRecord, "rec-1", "zone-1"))).
 		Ensure(context.Background(), Request{Spec: spec})
 	if err != nil {
 		t.Fatal(err)
@@ -1254,4 +1254,11 @@ func TestNeedsAttention_ExcludesAnOrphanButNotTheRest(t *testing.T) {
 			t.Errorf("%s should not need attention", status)
 		}
 	}
+}
+
+// newTestService is New with a usable lock list that names none of the hosts
+// these tests use, so a spec may be any shape. The lock rules have their own
+// tests (locklist_test.go).
+func newTestService(st Store, reg *Registry, opts ...Option) *Service {
+	return New(st, reg, append([]Option{WithLockList(ParseLockList("locked.example.com"))}, opts...)...)
 }

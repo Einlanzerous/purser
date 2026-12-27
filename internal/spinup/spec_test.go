@@ -1,6 +1,7 @@
 package spinup
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,10 +86,10 @@ func TestValidate_Refusals(t *testing.T) {
 			want: `unknown mode "proxied"`,
 		},
 		{
-			name: "access shape is required",
+			name: "unknown access shape",
 			base: directSpec(),
-			spec: func(s ServiceSpec) ServiceSpec { s.Access = ""; return s },
-			want: "access shape is required",
+			spec: func(s ServiceSpec) ServiceSpec { s.Access = "owner"; return s },
+			want: `unknown access shape "owner"`,
 		},
 		{
 			name: "hostname is required",
@@ -483,6 +484,24 @@ func TestValidateAcceptsTheLogoRefs(t *testing.T) {
 		s.Logo = ref
 		if _, err := s.Validate(); err != nil {
 			t.Errorf("Validate() with logo %q: %v", ref, err)
+		}
+	}
+}
+
+// An omitted access is the owner-only gate, and a tunnelled or direct DNS step
+// waits for it (SERV-509).
+func TestValidate_OmittedAccessIsSelf(t *testing.T) {
+	for _, base := range []ServiceSpec{directSpec(), tunnelledSpec()} {
+		base.Access = ""
+		got, err := base.Validate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Access != AccessSelf {
+			t.Errorf("access = %q, want self", got.Access)
+		}
+		if !slices.Contains(got.dependsOn(model.ResourceDNSRecord), model.ResourceAccessApp) {
+			t.Error("DNS must wait for a self gate")
 		}
 	}
 }

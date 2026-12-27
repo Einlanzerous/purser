@@ -20,7 +20,10 @@ import (
 const (
 	testAccount = "acct-1"
 	testGroup   = "grp-members"
-	testHost    = "argosy.zerogravity.industries"
+	// The two shared policies the fake account holds.
+	testSelfPolicy    = "pol-self-only"
+	testMembersPolicy = "pol-standard"
+	testHost          = "argosy.zerogravity.industries"
 
 	// unreachableURL is https (so ServiceSpec.Validate accepts it) and points at
 	// a port nothing listens on, so a fetch fails at the transport layer. That
@@ -52,6 +55,30 @@ type accessAPI struct {
 	// listPages counts how many list requests were served, so a test can show
 	// that more than one page was actually read.
 	listPages int
+
+	// policies replaces the fake account's reusable policies; nil means the two
+	// shared ones in their expected shape.
+	policies []map[string]any
+	// createStatus, when non-zero, makes the create fail.
+	createStatus int
+	// createAs, when set, alters what the create stores and answers with.
+	createAs func(map[string]any)
+	// appsBody, when set, answers the application list verbatim by page.
+	appsBody func(page string) (int, string)
+	// writes is every request that was not a GET, so a refusal can be shown to
+	// have sent nothing.
+	writes []string
+}
+
+func sharedPolicies() []map[string]any {
+	return []map[string]any{
+		{"id": testSelfPolicy, "name": "Self-Only", "decision": "allow", "reusable": true,
+			"include": []any{map[string]any{"email": map[string]any{"email": "owner@example.com"}}},
+			"require": []any{}, "exclude": []any{}},
+		{"id": testMembersPolicy, "name": "Standard", "decision": "allow", "reusable": true,
+			"include": []any{map[string]any{"group": map[string]any{"id": testGroup}}},
+			"require": []any{}, "exclude": []any{}},
+	}
 }
 
 func (f *accessAPI) server(t *testing.T) *httptest.Server {
@@ -66,9 +93,24 @@ func (f *accessAPI) server(t *testing.T) *httptest.Server {
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodGet {
+			f.writes = append(f.writes, r.Method+" "+r.URL.Path)
+		}
 
 		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/access/policies"):
+			pols := f.policies
+			if pols == nil {
+				pols = sharedPolicies()
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": pols})
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/access/apps"):
+			if f.appsBody != nil {
+				code, body := f.appsBody(r.URL.Query().Get("page"))
+				w.WriteHeader(code)
+				_, _ = w.Write([]byte(body))
+				return
+			}
 			if f.listStatus != 0 {
 				w.WriteHeader(f.listStatus)
 				_ = json.NewEncoder(w).Encode(map[string]any{
@@ -78,6 +120,9 @@ func (f *accessAPI) server(t *testing.T) *httptest.Server {
 				return
 			}
 			f.listPages++
+			if f.apps == nil {
+				f.apps = []map[string]any{} // an empty account is [], not null
+			}
 			if f.perPage <= 0 {
 				_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": f.apps})
 				return
@@ -107,9 +152,17 @@ func (f *accessAPI) server(t *testing.T) *httptest.Server {
 			})
 
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/access/apps"):
+			if f.createStatus != 0 {
+				w.WriteHeader(f.createStatus)
+				_ = json.NewEncoder(w).Encode(map[string]any{"success": false})
+				return
+			}
 			created := map[string]any{"id": "app-new"}
 			for k, v := range f.lastBody {
 				created[k] = v
+			}
+			if f.createAs != nil {
+				f.createAs(created)
 			}
 			f.apps = append(f.apps, created)
 			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": created})
@@ -201,6 +254,15 @@ func logoServer(t *testing.T, status int, contentType string) *httptest.Server {
 	return srv
 }
 
+// privateCopy is the application-scoped members policy earlier releases wrote.
+func privateCopy() map[string]any {
+	return map[string]any{
+		"id": "pol-private", "reusable": false, "decision": "allow",
+		"include": []any{map[string]any{"group": map[string]any{"id": testGroup}}},
+		"require": []any{}, "exclude": []any{},
+	}
+}
+
 func gatedSpec(t *testing.T, logo string) spinup.ServiceSpec {
 	t.Helper()
 	spec, err := spinup.ServiceSpec{
@@ -243,6 +305,12 @@ func newAccessProv(t *testing.T, api *accessAPI, cfg AccessConfig) *AccessProvis
 	}
 	if cfg.AccountID == "" {
 		cfg.AccountID = testAccount
+	}
+	if cfg.SelfPolicyID == "" {
+		cfg.SelfPolicyID = testSelfPolicy
+	}
+	if cfg.MembersPolicyID == "" {
+		cfg.MembersPolicyID = testMembersPolicy
 	}
 	return newAccessWithBase(t, srv.URL, cfg)
 }
@@ -327,13 +395,10 @@ func TestInspect_NoApplication(t *testing.T) {
 // upstream sends rather than what this package happens to touch. That is the
 // whole PRSR-38 lesson, and it recurred here in the same shape.
 //
-// The policy is the estate's real one: reusable, shared across six
-// applications, admitting the members group *and* an email domain. The bare
-// decision/include pair that stood here before could not show that appending to
-// this list means handing Cloudflare back somebody else's shared policy — which
-// PRSR-40 then measured: a reusable policy in an application write is read as a
-// *reference*, id only, and its body is ignored. See
-// TestEnsure_AReusablePolicyIsCarriedByReferenceNotRewritten.
+// The policy is the estate's shared members one: reusable, carried as the full
+// object, which is how the live API answers. PRSR-40 measured that a reusable
+// policy in an application write is read as a *reference*, id only, and its body
+// is ignored. See TestEnsure_UpdateCarriesThePolicyListThroughUntouched.
 func liveGatedApp(logo string) map[string]any {
 	return map[string]any{
 		"id":                  "app-1",
@@ -359,8 +424,8 @@ func liveGatedApp(logo string) map[string]any {
 		"options_preflight_bypass":      false,
 		"eager_redirect_cookie_setting": true,
 		"policies": []any{map[string]any{
-			"id":         "e9054499-3680-40e3-a03b-96e8eff3f3e5",
-			"uid":        "e9054499-3680-40e3-a03b-96e8eff3f3e5",
+			"id":         testMembersPolicy,
+			"uid":        testMembersPolicy,
 			"name":       "Standard",
 			"decision":   "allow",
 			"precedence": float64(1),
@@ -370,7 +435,6 @@ func liveGatedApp(logo string) map[string]any {
 			"exclude":    []any{},
 			"require":    []any{},
 			"include": []any{
-				map[string]any{"email_domain": map[string]any{"domain": "dodson.mozmail.com"}},
 				map[string]any{"group": map[string]any{"id": testGroup}},
 			},
 		}},
@@ -393,28 +457,6 @@ func TestInspect_GatedMatching(t *testing.T) {
 	}
 	if st.ParentID != testAccount {
 		t.Fatalf("parent id = %q, want the account", st.ParentID)
-	}
-}
-
-// The failure that matters most: an app that exists and looks right but whose
-// policy does not admit the members group is a gate in name only.
-func TestInspect_GatedWithoutMembersPolicyDoesNotMatch(t *testing.T) {
-	api := &accessAPI{apps: []map[string]any{{
-		"id": "app-1", "type": "self_hosted", "name": "Argosy", "domain": testHost,
-		"app_launcher_visible": true,
-		"policies":             []any{},
-	}}}
-	p := newAccessProv(t, api, AccessConfig{GroupID: testGroup, GroupName: "zerogravity-members"})
-
-	st, err := p.Inspect(context.Background(), spinup.Target{Spec: gatedSpec(t, "")})
-	if err != nil {
-		t.Fatalf("inspect: %v", err)
-	}
-	if st.Matches {
-		t.Fatal("an app with no members policy must not match")
-	}
-	if !strings.Contains(st.Detail, "members group") {
-		t.Fatalf("detail should name the missing policy, got %q", st.Detail)
 	}
 }
 
@@ -504,7 +546,7 @@ func TestCheckLogo_SeparatesBrokenFromUnknown(t *testing.T) {
 func TestEnsure_CreatesGatedAppWithPolicyAndLogo(t *testing.T) {
 	logo := logoServer(t, http.StatusOK, "image/png")
 	api := &accessAPI{}
-	p := newAccessProv(t, api, AccessConfig{GroupID: testGroup, GroupName: "zerogravity-members", LogoClient: logo.Client()})
+	p := newAccessProv(t, api, AccessConfig{GroupID: testGroup, LogoClient: logo.Client()})
 
 	res, err := p.Ensure(context.Background(), spinup.Target{Spec: gatedSpec(t, logo.URL)})
 	if err != nil {
@@ -526,8 +568,8 @@ func TestEnsure_CreatesGatedAppWithPolicyAndLogo(t *testing.T) {
 	if len(policies) != 1 {
 		t.Fatalf("want one policy, got %v", api.lastBody["policies"])
 	}
-	if groupPolicy(rawApp(api.lastBody), testGroup) != policyAdmitsGroup {
-		t.Fatalf("the created policy must admit the members group, got %v", policies)
+	if got := policyRefs(t, api.lastBody); got != testMembersPolicy {
+		t.Fatalf("the created policy must be the shared members one by id, got %v", policies)
 	}
 }
 
@@ -549,7 +591,7 @@ func TestEnsure_BrokenLogoIsOmittedNotFatal(t *testing.T) {
 	if !strings.Contains(res.Detail, "logo omitted") {
 		t.Fatalf("the report must say the logo was dropped, got %q", res.Detail)
 	}
-	if groupPolicy(rawApp(api.lastBody), testGroup) != policyAdmitsGroup {
+	if got := policyRefs(t, api.lastBody); got != testMembersPolicy {
 		t.Fatal("the gate must still have been created")
 	}
 }
@@ -566,7 +608,7 @@ func TestEnsure_UpdatePreservesUnmodelledFieldsAndStripsServerOwned(t *testing.T
 		"app_launcher_visible": true,
 		"session_duration":     "24h",
 		"custom_deny_message":  "go away",
-		"policies":             []any{},
+		"policies":             []any{privateCopy()},
 	}}}
 	p := newAccessProv(t, api, AccessConfig{GroupID: testGroup, LogoClient: logo.Client()})
 
@@ -618,7 +660,7 @@ func TestEnsure_UncheckableLogoIsLeftAlone(t *testing.T) {
 	api := &accessAPI{apps: []map[string]any{{
 		"id": "app-1", "type": "self_hosted", "name": "Argosy", "domain": testHost,
 		"app_launcher_visible": true, "logo_url": unreachableURL,
-		"policies": []any{},
+		"policies": []any{privateCopy()},
 	}}}
 	p := newAccessProv(t, api, AccessConfig{GroupID: testGroup})
 
@@ -641,10 +683,7 @@ func TestInspect_UncheckableLogoIsANoteNotDrift(t *testing.T) {
 	api := &accessAPI{apps: []map[string]any{{
 		"id": "app-1", "type": "self_hosted", "name": "Argosy", "domain": testHost,
 		"app_launcher_visible": true, "logo_url": unreachableURL,
-		"policies": []any{map[string]any{
-			"decision": "allow",
-			"include":  []any{map[string]any{"group": map[string]any{"id": testGroup}}},
-		}},
+		"policies": []any{privateCopy()},
 	}}}
 	p := newAccessProv(t, api, AccessConfig{GroupID: testGroup})
 
@@ -676,10 +715,7 @@ func TestFindApp_PaginatesRatherThanReportingAbsence(t *testing.T) {
 	api.apps = append(api.apps, map[string]any{
 		"id": "app-late", "type": "self_hosted", "name": "Argosy", "domain": testHost,
 		"app_launcher_visible": true,
-		"policies": []any{map[string]any{
-			"decision": "allow",
-			"include":  []any{map[string]any{"group": map[string]any{"id": testGroup}}},
-		}},
+		"policies":             []any{privateCopy()},
 	})
 	p := newAccessProv(t, api, AccessConfig{GroupID: testGroup})
 
@@ -703,6 +739,7 @@ func TestFindApp_PaginatesRatherThanReportingAbsence(t *testing.T) {
 func TestFindApp_NoResultInfoMeansOnePage(t *testing.T) {
 	api := &accessAPI{apps: []map[string]any{{
 		"id": "app-1", "type": "self_hosted", "name": "Argosy", "domain": testHost,
+		"policies": []any{privateCopy()},
 	}}}
 	p := newAccessProv(t, api, AccessConfig{GroupID: testGroup})
 
@@ -714,112 +751,31 @@ func TestFindApp_NoResultInfoMeansOnePage(t *testing.T) {
 	}
 }
 
-// The reviewer's scenario, and the one the round-2 test missed because its live
-// app carried an empty policy list: a gated app that already admits the members
-// group *and* something else. The only drift is a rotted logo, so the plan says
-// "fix a logo" — and an assignment to `policies` would quietly remove the other
-// policy while doing it.
-func TestEnsure_UpdateKeepsPoliciesThatAreNotPursers(t *testing.T) {
+// An update corrects the name, the icon and the tile. The policy list goes back
+// exactly as it was read, ids and all: on a reusable policy the id is the whole
+// of what Cloudflare reads (PRSR-40), so stripping it would replace the shared
+// policy with a private copy.
+func TestEnsure_UpdateCarriesThePolicyListThroughUntouched(t *testing.T) {
 	logo := logoServer(t, http.StatusOK, "image/png")
-	monitor := map[string]any{
-		"decision": "allow",
-		"include":  []any{map[string]any{"service_token": map[string]any{"token_id": "uptime-monitor"}}},
-	}
-	api := &accessAPI{apps: []map[string]any{{
-		"id": "app-1", "type": "self_hosted", "name": "Argosy", "domain": testHost,
-		"app_launcher_visible": true, "logo_url": "https://dead.example/mark.png",
-		"policies": []any{
-			map[string]any{
-				"decision": "allow",
-				"include":  []any{map[string]any{"group": map[string]any{"id": testGroup}}},
-			},
-			monitor,
-		},
-	}}}
-	p := newAccessProv(t, api, AccessConfig{GroupID: testGroup, LogoClient: logo.Client()})
+	for name, policies := range map[string][]any{
+		"shared reference": liveGatedApp("")["policies"].([]any),
+		"private copy":     {privateCopy()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := liveGatedApp("")
+			app["policies"] = policies
+			api := &accessAPI{apps: []map[string]any{app}}
+			p := newAccessProv(t, api, AccessConfig{GroupID: testGroup, LogoClient: logo.Client()})
 
-	if _, err := p.Ensure(context.Background(), spinup.Target{Spec: gatedSpec(t, logo.URL)}); err != nil {
-		t.Fatalf("ensure: %v", err)
-	}
-	sent, _ := api.lastBody["policies"].([]any)
-	if len(sent) != 2 {
-		t.Fatalf("sent %d policies, want both kept: %v", len(sent), sent)
-	}
-	if groupPolicy(rawApp(api.lastBody), testGroup) != policyAdmitsGroup {
-		t.Error("the members policy must survive")
-	}
-	var keptMonitor bool
-	for _, raw := range sent {
-		pol, _ := raw.(map[string]any)
-		inc, _ := pol["include"].([]any)
-		for _, r := range inc {
-			if rule, _ := r.(map[string]any); rule != nil {
-				if _, ok := rule["service_token"]; ok {
-					keptMonitor = true
-				}
+			if _, err := p.Ensure(context.Background(), spinup.Target{Spec: gatedSpec(t, logo.URL)}); err != nil {
+				t.Fatalf("ensure: %v", err)
 			}
-		}
-	}
-	if !keptMonitor {
-		t.Error("the service-token policy was deleted by an update that only meant to fix a logo")
-	}
-}
-
-// Missing the members policy is an append, not a replacement: the gate goes in
-// and whatever else was there stays.
-func TestEnsure_MissingGroupPolicyIsAppended(t *testing.T) {
-	other := map[string]any{
-		"decision": "allow",
-		"include":  []any{map[string]any{"email": map[string]any{"email": "ops@example.com"}}},
-	}
-	api := &accessAPI{apps: []map[string]any{{
-		"id": "app-1", "type": "self_hosted", "name": "Argosy", "domain": testHost,
-		"app_launcher_visible": true,
-		"policies":             []any{other},
-	}}}
-	p := newAccessProv(t, api, AccessConfig{GroupID: testGroup})
-
-	if _, err := p.Ensure(context.Background(), spinup.Target{Spec: gatedSpec(t, "")}); err != nil {
-		t.Fatalf("ensure: %v", err)
-	}
-	sent, _ := api.lastBody["policies"].([]any)
-	if len(sent) != 2 {
-		t.Fatalf("sent %d policies, want the existing one plus ours: %v", len(sent), sent)
-	}
-	if groupPolicy(rawApp(api.lastBody), testGroup) != policyAdmitsGroup {
-		t.Error("the members policy should have been appended")
-	}
-}
-
-// A policy list this cannot interpret is left exactly as it is, and reported as
-// a note rather than as drift — rewriting a gate on the strength of not being
-// able to read it is worse than not knowing.
-func TestUnreadablePolicyListIsLeftAlone(t *testing.T) {
-	live := []any{"pol-abc123", "pol-def456"} // bare references
-	api := &accessAPI{apps: []map[string]any{{
-		"id": "app-1", "type": "self_hosted", "name": "Argosy", "domain": testHost,
-		"app_launcher_visible": true,
-		"policies":             live,
-	}}}
-	p := newAccessProv(t, api, AccessConfig{GroupID: testGroup, GroupName: "zerogravity-members"})
-
-	st, err := p.Inspect(context.Background(), spinup.Target{Spec: gatedSpec(t, "")})
-	if err != nil {
-		t.Fatalf("inspect: %v", err)
-	}
-	if !st.Matches {
-		t.Fatalf("an unreadable policy list is not drift: %s", st.Detail)
-	}
-	if !strings.Contains(st.Detail, "could not be read") {
-		t.Fatalf("detail should report the unverified policies, got %q", st.Detail)
-	}
-
-	if _, err := p.Ensure(context.Background(), spinup.Target{Spec: gatedSpec(t, "")}); err != nil {
-		t.Fatalf("ensure: %v", err)
-	}
-	sent, _ := api.lastBody["policies"].([]any)
-	if len(sent) != 2 {
-		t.Fatalf("the reference list must be carried through untouched, got %v", sent)
+			want, _ := json.Marshal(policies)
+			got, _ := json.Marshal(api.lastBody["policies"])
+			if string(got) != string(want) {
+				t.Errorf("policies changed on an update:\n got %s\nwant %s", got, want)
+			}
+		})
 	}
 }
 
@@ -1007,161 +963,17 @@ func TestEnsure_GatedUpdateCarriesTheObservedKeySetThrough(t *testing.T) {
 		}
 	}
 
-	// The gate itself. The estate's policy is reusable and shared across six
-	// applications, so it must go back exactly as it came: this app already
-	// admits the members group, so nothing is appended, and nothing about
-	// somebody else's shared policy is rewritten. PRSR-40 settled what Cloudflare
-	// does with it — the body is ignored and only the id is read — which is why
-	// the id assertion below is the load-bearing one.
+	// The gate itself goes back exactly as it came: the shared policy, id
+	// included, which is the whole of what Cloudflare reads (PRSR-40).
 	pols, ok := api.lastBody["policies"].([]any)
 	if !ok || len(pols) != 1 {
-		t.Fatalf("the app already admits the members group, so its policy list must be unchanged, got %v", api.lastBody["policies"])
+		t.Fatalf("the policy list must be unchanged, got %v", api.lastBody["policies"])
 	}
-	pol, ok := pols[0].(map[string]any)
-	if !ok {
-		t.Fatalf("policy came back as %T", pols[0])
-	}
-	if pol["id"] != "e9054499-3680-40e3-a03b-96e8eff3f3e5" || pol["reusable"] != true {
-		t.Errorf("the shared reusable policy was not carried through verbatim: %v", pol)
-	}
-	if inc, ok := pol["include"].([]any); !ok || len(inc) != 2 {
-		t.Errorf("the policy's include list lost a rule — the email_domain grant is somebody's access: %v", pol["include"])
+	if pol, ok := pols[0].(map[string]any); !ok || pol["id"] != testMembersPolicy || pol["reusable"] != true {
+		t.Errorf("the shared reusable policy was not carried through verbatim: %v", pols[0])
 	}
 	if got := api.lastBody["logo_url"]; got != logo.URL {
 		t.Errorf("the drift this update exists to fix was not written: logo_url = %v", got)
-	}
-}
-
-// A carried-through policy keeps its id, because on a reusable policy the id is
-// the only field Cloudflare reads.
-//
-// PRSR-40 measured this against the live API on 2026-08-26, on a disposable
-// application and a disposable reusable policy shared by two disposable apps.
-// An application write carrying a `reusable: true` policy inline was accepted,
-// and every field of that policy other than `id` was **ignored**: the probe sent
-// `name: "MUTATED BY PROBE"` and `decision: "deny"`, Cloudflare answered 200 and
-// echoed back the policy's real name and `decision: "allow"`, the standalone
-// policy's updated_at did not move, and the second application sharing it was
-// untouched. A reusable policy in an application body is a reference.
-//
-// That retires the outcome PRSR-40 was filed to rule out — one service's logo
-// fix silently editing the gate on the six applications sharing the estate's
-// `Standard` policy. It cannot happen, and the reason it cannot is the id.
-//
-// So the id is what this pins. Strip it and the policy stops being a reference
-// and becomes an inline definition Cloudflare has never seen: it would create a
-// *second* policy rather than reusing the shared one, and the application would
-// end up gated by a private copy that no longer tracks the group everyone
-// else's does. Nothing would error, and the plan would say "fix a logo".
-//
-// The lever that can do that is livePolicies, and desiredApp's append through
-// it — not serverOwned, which already lists "id" and is applied only to the
-// top-level application map, never walking into the policy objects inside it.
-// The invitation is symmetry: a carried policy really does arrive carrying
-// server-assigned created_at, updated_at and uid (see liveGatedApp), so the
-// obvious tidy-up is a policy-level strip modelled on serverOwned — and "id"
-// goes into that list with them, because at the callsite it looks like exactly
-// the same kind of field.
-//
-// The non-reusable half of the same measurement is why this is not merely
-// defensive: an app-scoped (`reusable: false`) policy's body **is** honoured on
-// an application write. The probe flipped one to `decision: "deny"` and the
-// read-back confirmed it. Purser only ever echoes back what it read moments
-// earlier — Ensure takes its own fresh read immediately before desiredApp — so
-// that is safe, but it does mean a gated update is a real write of the policy
-// content and not a no-op.
-func TestEnsure_AReusablePolicyIsCarriedByReferenceNotRewritten(t *testing.T) {
-	// A reusable policy that does NOT admit the members group, so the append
-	// branch is the one under test. Every application on the estate today
-	// already admits the group, which is why this shape has to be built rather
-	// than read: it is the state a *new* gated service arrives in.
-	foreign := map[string]any{
-		"id":         "033c9a30-8011-4362-b9f4-50adcdbc7206",
-		"uid":        "033c9a30-8011-4362-b9f4-50adcdbc7206",
-		"name":       "Standard",
-		"decision":   "allow",
-		"precedence": float64(1),
-		"reusable":   true,
-		"include": []any{
-			map[string]any{"email_domain": map[string]any{"domain": "dodson.mozmail.com"}},
-		},
-	}
-
-	cases := []struct {
-		name     string
-		policies []any
-		wantLen  int
-		// wantID is the pre-existing policy that must still be in the body,
-		// identified by id rather than merely counted.
-		wantID string
-	}{
-		{
-			// Already gated: the list goes back untouched, ids and all.
-			//
-			// wantID is the assertion doing the work here. Checking only that
-			// *an* id survives is satisfied by a body holding nothing but
-			// membersPolicy — which is the "assigned, never appended" failure
-			// that would delete the estate's shared policy and replace it with
-			// Purser's own, passing green.
-			name:     "carried through",
-			policies: liveGatedApp("")["policies"].([]any),
-			wantLen:  1,
-			wantID:   "e9054499-3680-40e3-a03b-96e8eff3f3e5",
-		},
-		{
-			// Not gated yet: membersPolicy is appended and the existing policy
-			// must survive alongside it, still carrying its id.
-			name:     "appended alongside",
-			policies: []any{foreign},
-			wantLen:  2,
-			wantID:   "033c9a30-8011-4362-b9f4-50adcdbc7206",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			logo := logoServer(t, http.StatusOK, "image/png")
-			app := liveGatedApp("")
-			app["policies"] = tc.policies
-			api := &accessAPI{apps: []map[string]any{app}}
-			p := newAccessProv(t, api, AccessConfig{GroupID: testGroup, LogoClient: logo.Client()})
-
-			if _, err := p.Ensure(context.Background(), spinup.Target{Spec: gatedSpec(t, logo.URL)}); err != nil {
-				t.Fatalf("ensure: %v", err)
-			}
-
-			pols, ok := api.lastBody["policies"].([]any)
-			if !ok || len(pols) != tc.wantLen {
-				t.Fatalf("policies = %v, want %d of them", api.lastBody["policies"], tc.wantLen)
-			}
-			// The policy that was already there must still be there, by id.
-			found := false
-			for _, raw := range pols {
-				if pol, ok := raw.(map[string]any); ok && pol["id"] == tc.wantID {
-					found = true
-				}
-			}
-			if !found {
-				t.Errorf("the pre-existing policy %s is not in the body — a gated update appends to the policy list, it never assigns over it: %v", tc.wantID, pols)
-			}
-
-			// Every policy that arrived with an id must leave with it. The one
-			// membersPolicy adds has none, and must not acquire one.
-			for i, raw := range pols {
-				pol, ok := raw.(map[string]any)
-				if !ok {
-					continue // a bare reference is already the reference form
-				}
-				id, _ := pol["id"].(string)
-				isNew := pol["name"] == "Allow members"
-				switch {
-				case isNew && id != "":
-					t.Errorf("the appended policy does not exist yet, so it must carry no id: %v", pol)
-				case !isNew && id == "":
-					t.Errorf("policy %d went back without its id; a reusable policy is matched on id alone, so this creates a duplicate private copy instead of reusing the shared one: %v", i, pol)
-				}
-			}
-		})
 	}
 }
 
@@ -1207,51 +1019,55 @@ func TestEnsure_BookmarkAssignsAnEmptyPolicyListWhichCloudflareAccepts(t *testin
 	}
 }
 
-// The create path builds its policy from nothing, and that one has no id to
-// keep — it is an inline definition, and Cloudflare turns it into an
-// application-scoped policy.
-//
-// Observed on the live create (PRSR-40): POSTing an application whose body
-// carried membersPolicy's exact output was accepted, and the response echoed
-// the policy back expanded with a fresh id, `reusable: false`, `precedence: 1`,
-// and empty `exclude`/`require` lists. It does not appear in
-// /accounts/{a}/access/policies, which lists only the reusable ones. So a gated
-// service Purser stands up gets its own private gate rather than joining the
-// estate's shared `Standard` policy — which is the safe direction, and worth
-// knowing rather than assuming.
-func TestEnsure_CreateSendsTheInlinePolicyWithNoID(t *testing.T) {
+// A created gate carries one policy, by reference: the id and nothing of the
+// policy's contents, so Purser cannot edit a shared one.
+func TestEnsure_CreateReferencesTheSharedPolicy(t *testing.T) {
 	logo := logoServer(t, http.StatusOK, "image/png")
-	api := &accessAPI{} // nothing there: the create path
-	p := newAccessProv(t, api, AccessConfig{GroupID: testGroup, LogoClient: logo.Client()})
+	for shape, want := range map[spinup.AccessShape]string{
+		spinup.AccessSelf:  testSelfPolicy,
+		spinup.AccessGated: testMembersPolicy,
+		"":                 testSelfPolicy, // the default
+	} {
+		t.Run(string(shape), func(t *testing.T) {
+			api := &accessAPI{}
+			p := newAccessProv(t, api, AccessConfig{GroupID: testGroup, LogoClient: logo.Client()})
+			spec := gatedSpec(t, logo.URL)
+			spec.Access = shape
+			spec = spec.Normalized()
 
-	if _, err := p.Ensure(context.Background(), spinup.Target{Spec: gatedSpec(t, logo.URL)}); err != nil {
-		t.Fatalf("ensure: %v", err)
+			if _, err := p.Ensure(context.Background(), spinup.Target{Spec: spec}); err != nil {
+				t.Fatalf("ensure: %v", err)
+			}
+			if api.lastMethod != http.MethodPost || api.lastBody["type"] != "self_hosted" {
+				t.Fatalf("want a self_hosted create, got %s %v", api.lastMethod, api.lastBody["type"])
+			}
+			pols, _ := api.lastBody["policies"].([]any)
+			if len(pols) != 1 {
+				t.Fatalf("want exactly one policy, got %v", api.lastBody["policies"])
+			}
+			pol, _ := pols[0].(map[string]any)
+			if pol["id"] != want {
+				t.Errorf("policy id = %v, want %s", pol["id"], want)
+			}
+			for k := range pol {
+				if k != "id" && k != "precedence" {
+					t.Errorf("a reference carries no %q: %v", k, pol)
+				}
+			}
+		})
 	}
-	if api.lastMethod != http.MethodPost {
-		t.Fatalf("a missing app is created with POST, got %s", api.lastMethod)
+}
+
+// policyRefs is the single policy id an application body carries, or "".
+func policyRefs(t *testing.T, body map[string]any) string {
+	t.Helper()
+	pols, _ := body["policies"].([]any)
+	if len(pols) != 1 {
+		return ""
 	}
-	pols, ok := api.lastBody["policies"].([]any)
-	if !ok || len(pols) != 1 {
-		t.Fatalf("a gated create carries exactly its own policy, got %v", api.lastBody["policies"])
-	}
-	pol, ok := pols[0].(map[string]any)
-	if !ok {
-		t.Fatalf("policy came back as %T", pols[0])
-	}
-	if _, present := pol["id"]; present {
-		t.Errorf("a created policy has no id yet — sending one names a policy that does not exist: %v", pol)
-	}
-	if pol["decision"] != "allow" {
-		t.Errorf("decision = %v, want allow", pol["decision"])
-	}
-	inc, ok := pol["include"].([]any)
-	if !ok || len(inc) != 1 {
-		t.Fatalf("include = %v", pol["include"])
-	}
-	grp, _ := inc[0].(map[string]any)["group"].(map[string]any)
-	if grp == nil || grp["id"] != testGroup {
-		t.Errorf("the policy must admit the configured members group, got %v", inc[0])
-	}
+	pol, _ := pols[0].(map[string]any)
+	id, _ := pol["id"].(string)
+	return id
 }
 
 // ─── the Placard resolver (PRSR-37) ─────────────────────────────────────────

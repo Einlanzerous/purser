@@ -175,3 +175,18 @@ func TestLoad_SpinUpIDsHaveNoDefault(t *testing.T) {
 		t.Errorf("expected no defaults, got ZoneID=%q TunnelID=%q", cf.ZoneID, cf.TunnelID)
 	}
 }
+
+// The owner-only settings never stop Purser from loading: what they forbid is
+// decided later, per action (SERV-509).
+func TestLoad_OwnerOnlySettings(t *testing.T) {
+	t.Setenv("PURSER_CF_ACCESS_SELF_POLICY_ID", " pol-a ")
+	t.Setenv("PURSER_CF_ACCESS_MEMBERS_POLICY_ID", "pol-b\n")
+	t.Setenv("PURSER_OWNER_ONLY_HOSTS", ", not a hostname ,")
+	cfg := Load()
+	if cfg.Cloudflare.SelfPolicyID != "pol-a" || cfg.Cloudflare.MembersPolicyID != "pol-b" {
+		t.Errorf("policy ids = %q, %q", cfg.Cloudflare.SelfPolicyID, cfg.Cloudflare.MembersPolicyID)
+	}
+	if cfg.OwnerOnlyHosts != ", not a hostname ," {
+		t.Errorf("lock list = %q, want it verbatim", cfg.OwnerOnlyHosts)
+	}
+}
