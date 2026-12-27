@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.20.0](https://github.com/Einlanzerous/purser/compare/v0.19.1...v0.20.0) (2026-12-27)
+
+
+### Features
+
+* **access:** open or close an existing app's Access gate (SERV-510) ([#70](https://github.com/Einlanzerous/purser/issues/70)) ([8f25fc4](https://github.com/Einlanzerous/purser/commit/8f25fc4639cabde4bcd650e7a62bab5c7014a8e4))
+* **spinup:** default new services to an owner-only Access gate (SERV-509) ([#69](https://github.com/Einlanzerous/purser/issues/69)) ([0eabde4](https://github.com/Einlanzerous/purser/commit/0eabde4573631008be585f104d10e8df30021e00))
+
+
+### Maintenance
+
+* **purser:** trim CLAUDE.md to rules, move rationale to docs/ (SERV-317) ([#67](https://github.com/Einlanzerous/purser/issues/67)) ([032bfce](https://github.com/Einlanzerous/purser/commit/032bfce3f59af79033d657dc72ed9f733fed796b))
+
 ## [0.19.1](https://github.com/Einlanzerous/purser/compare/v0.19.0...v0.19.1) (2026-10-16)
 
 
