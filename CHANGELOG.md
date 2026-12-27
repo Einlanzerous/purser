@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.1](https://github.com/Einlanzerous/purser/compare/v0.20.0...v0.20.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **access:** name the rule kinds in a refused shared policy (SERV-518) ([#72](https://github.com/Einlanzerous/purser/issues/72)) ([164f172](https://github.com/Einlanzerous/purser/commit/164f172ef05209e048cdd7447f8cc57b31119c5f))
+
 ## [0.20.0](https://github.com/Einlanzerous/purser/compare/v0.19.1...v0.20.0) (2026-12-27)
 
 
