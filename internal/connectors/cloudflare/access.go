@@ -29,8 +29,9 @@ package cloudflare
 //     scheme included.
 //
 // Who may reach an application is set when it is created and never changed
-// here. An existing application whose audience or type is not what the spec
-// asks for is refused (audience.go says how an audience is read).
+// here; only `purser set-access` changes it (setaccess.go). An existing
+// application whose audience or type is not what the spec asks for is refused
+// (audience.go says how an audience is read).
 //
 // That `domain` asymmetry is real and observed, not a guess, and it is why
 // matching an existing app to a spec compares the *host* rather than the string.
@@ -279,9 +280,9 @@ func admits(app rawApp, spec spinup.ServiceSpec, set policySet) error {
 	remedy := "change that in the Cloudflare dashboard"
 	switch got {
 	case AudienceOwner:
-		remedy = fmt.Sprintf("to keep it as it is, ask for access %s; to change who may reach it, use the Cloudflare dashboard", spinup.AccessSelf)
+		remedy = fmt.Sprintf("to keep it as it is, ask for access %s; to change who may reach it, `purser set-access --to members --hostname %s` previews that", spinup.AccessSelf, spec.Hostname)
 	case AudienceMembers:
-		remedy = fmt.Sprintf("to keep it as it is, ask for access %s; to change who may reach it, use the Cloudflare dashboard", spinup.AccessGated)
+		remedy = fmt.Sprintf("to keep it as it is, ask for access %s; to change who may reach it, `purser set-access --to self --hostname %s` previews that", spinup.AccessGated, spec.Hostname)
 	}
 	found := string(got)
 	if why != "" {
@@ -586,6 +587,19 @@ type rawApp map[string]any
 // mangles) on the way back in.
 var serverOwned = []string{"id", "uid", "aud", "created_at", "updated_at"}
 
+// withoutServerOwned copies an application, minus what only Cloudflare assigns.
+// Every other key goes back as read, understood or not.
+func withoutServerOwned(app rawApp) rawApp {
+	out := rawApp{}
+	for k, v := range app {
+		out[k] = v
+	}
+	for _, k := range serverOwned {
+		delete(out, k)
+	}
+	return out
+}
+
 // desiredApp builds the object to send.
 //
 // base is nil for a create, where policy is the id of the shared policy a gate
@@ -599,13 +613,7 @@ var serverOwned = []string{"id", "uid", "aud", "created_at", "updated_at"}
 // only, body ignored — while a `reusable: false` one has its body honoured, so
 // the latter is a real write of what was read moments earlier.
 func desiredApp(base rawApp, spec spinup.ServiceSpec, logo, policy string) rawApp {
-	out := rawApp{}
-	for k, v := range base {
-		out[k] = v
-	}
-	for _, k := range serverOwned {
-		delete(out, k)
-	}
+	out := withoutServerOwned(base)
 
 	out["name"] = spec.DisplayName
 	out["app_launcher_visible"] = true
@@ -1281,6 +1289,11 @@ func (p *AccessProvisioner) findApp(ctx context.Context, hostname string) (looku
 	if err != nil {
 		return lookup{}, err
 	}
+	return sortApps(all, hostname)
+}
+
+// sortApps is findApp over applications already read.
+func sortApps(all []rawApp, hostname string) (lookup, error) {
 	l := lookup{all: all}
 
 	var own, listed, wildcard, ambiguous []rawApp

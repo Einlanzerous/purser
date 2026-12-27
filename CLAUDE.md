@@ -203,7 +203,7 @@ The tree is the directory tour. Only the rules the tree does not show:
 - **The tunnel is a spec field.** `TunnelSet` resolves it once per run; `dev`
   refuses (`ErrTunnelUnconfigured`, a 400), never falls back to prod.
 - **Who may reach a hostname is set at creation and never changed by
-  `provision-service`** (SERV-509). An omitted access is `self` (owner only),
+  `provision-service`** (SERV-509); only `set-access` changes it. An omitted access is `self` (owner only),
   defaulted in `Normalized`. An existing app whose type or audience differs from
   the spec is `ErrRefused`, `none` is refused while the hostname has an app, and
   `provision-service` never deletes an Access app (its prune only clears a row
@@ -216,10 +216,23 @@ The tree is the directory tour. Only the rules the tree does not show:
   only `self` anywhere (`spinup.LockList`, zero value included). Purser still
   starts.
 - **An Access app is updated by merge, never rebuilt.** It is held as a map and
-  only `name`, `logo_url` and `app_launcher_visible` are written; `policies`
-  goes back exactly as read, `id` included (a `reusable` policy is a reference).
-  A shared policy is attached as `{"id": …}` and never edited. Anything else
-  deletes the gate or somebody else's access.
+  `provision-service` writes only `name`, `logo_url` and `app_launcher_visible`,
+  and `policies` goes back exactly as read, `id` included (a `reusable` policy is
+  a reference). A shared policy is attached as `{"id": …}` and never edited.
+  Anything else deletes the gate or somebody else's access.
+- **`set-access` is the one place that takes a policy off** (SERV-510), and only
+  off an app `audienceOf` reads as owner only or members, so there is exactly one
+  and Purser knows what it admits. It replaces that list with one reference,
+  sends every other field back as read, and reports success only from a read
+  after the write. Refuse on any doubt, with no write; check every hostname
+  before the first; never open a locked one; never require the lock list to
+  close. Closing always ends the app's sessions.
+- **Who may run `set-access --apply`:** an agent only when the operator named the
+  app and who gets in. Preview first and check the result matches what was said;
+  stop and ask if it shows anything the operator did not mention; after applying,
+  report who gained or lost access. Never override `PURSER_OWNER_ONLY_HOSTS` or a
+  policy id for a run. The code cannot tell an agent from the operator, so this
+  rule is the guard.
 - **`findApp` looks under every hostname an app lists** (`relate`: `domain`,
   `self_hosted_domains`, `destinations`). Only a whole-host `domain` match that
   `servesWholeHost` confirms is the hostname's own app; a path-scoped one, such

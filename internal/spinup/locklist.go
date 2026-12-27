@@ -43,6 +43,17 @@ func ParseLockList(raw string) LockList {
 	return LockList{hosts: hosts}
 }
 
+// Hostname normalizes and validates one hostname as the lock list reads its own
+// entries, so a name typed on a command line cannot miss the lock over case or a
+// trailing dot.
+func Hostname(raw string) (string, error) {
+	host := normalizeHostname(raw)
+	if err := validHostname(host); err != nil {
+		return "", err
+	}
+	return host, nil
+}
+
 // Err reports why the list is unusable, or nil. It wraps ErrUnavailable: what
 // needs fixing is Purser's own configuration.
 func (l LockList) Err() error {

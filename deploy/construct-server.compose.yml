@@ -33,9 +33,9 @@
       - PURSER_CF_ACCOUNT_ID=${PURSER_CF_ACCOUNT_ID:-}
       - PURSER_CF_ACCESS_GROUP_ID=${PURSER_CF_ACCESS_GROUP_ID:-}
       - PURSER_CF_ACCESS_GROUP_NAME=zerogravity-members
-      # Who a spin-up may let in (SERV-509). Unset: `self` and `gated` report
-      # unavailable without their policy id, and without the lock list only
-      # `self` is accepted.
+      # Who a spin-up or `set-access` may let in (SERV-509, SERV-510). Unset:
+      # what needs a missing policy id reports unavailable, and without the lock
+      # list only `self` is accepted and nothing can be opened.
       - PURSER_CF_ACCESS_SELF_POLICY_ID=${PURSER_CF_ACCESS_SELF_POLICY_ID:-}
       - PURSER_CF_ACCESS_MEMBERS_POLICY_ID=${PURSER_CF_ACCESS_MEMBERS_POLICY_ID:-}
       - PURSER_OWNER_ONLY_HOSTS=${PURSER_OWNER_ONLY_HOSTS:-}

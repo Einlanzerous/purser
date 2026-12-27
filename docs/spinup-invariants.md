@@ -296,6 +296,32 @@ reference to `refuseContested` (removed from the code) is reworded in the prune-
   exclude). Everything else is `custom` or `unreadable`. The two shared ids are
   used only after `verifyPolicies` has read the policies: both pass or neither
   is used, because swapped or equal ids are one mistake about two settings.
+- **`set-access` is the one thing that changes an audience** (SERV-510,
+  `setaccess.go`). Re-running a spin-up must not be able to widen a gate, so
+  opening and closing is its own command with its own preview.
+  It acts only on an application that reads as `owner only` or `members`. That is
+  what makes replacing the policy list safe: there is exactly one entry and
+  Purser knows what it admits. Anything else is a dashboard job, a locked
+  hostname included, so a locked app that reads as `members` can be closed here
+  and one that reads as `custom` cannot.
+  The lock stops opening only. Closing needs no lock list and no readable group;
+  opening needs both, because a preview that cannot name who gets in is not one.
+  The group counts as listed only if every include rule is one email address and
+  require and exclude are empty.
+  The whole check (`PlanAccess`) runs again before every write, over every
+  hostname not yet done, and any difference in an application or, when opening,
+  in the group stops the run. A shared policy's `app_count` is left out of that
+  comparison: this run's own writes move it. The window between that read and the
+  `PUT` cannot be closed, as Cloudflare offers no conditional write here.
+  The answer to the `PUT` is never evidence. Success is a later read showing the
+  audience asked for on the same AUD; a write that reported failure is not
+  success even if it landed. Other fields that read differently are a warning,
+  not a failure.
+  **Closing always calls `revoke_tokens`**, after the write, including when there
+  was nothing to write and when the write is in doubt. A failed sign-out does not
+  stop the run — the app is closed, and stopping would leave the next one open —
+  but the command exits non-zero. Neither the permission this needs nor its
+  effect on Managed OAuth sessions has been tried against the live API.
 - **The lock list fails closed.** `spinup.LockList`'s zero value, and every
   value parsed from an unset, blank or malformed `PURSER_OWNER_ONLY_HOSTS`,
   permits only `self`. One bad entry discards the whole list. It is a finding,
@@ -487,7 +513,8 @@ reference to `refuseContested` (removed from the code) is reworded in the prune-
   logo would delete the rule that gates the service, which then stays up, keeps
   resolving, and admits everyone. Only spec-owned keys are written and only
   `id`/`uid`/`aud`/`created_at`/`updated_at` are stripped.
-  **`policies` is carried back exactly as read** (SERV-509). `desiredApp` writes
+  **`provision-service` carries `policies` back exactly as read** (SERV-509;
+  `set-access` is the one exception, above). `desiredApp` writes
   `name`, `logo_url` and `app_launcher_visible` on an update and nothing that
   decides who gets in; `check` has already established that type and audience
   are what the spec asks for. (Earlier releases appended a private members

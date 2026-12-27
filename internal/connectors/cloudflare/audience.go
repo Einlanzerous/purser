@@ -6,7 +6,7 @@ package cloudflare
 // only, and never treated as not there.
 //
 // Nothing here calls Cloudflare, so the provisioner, `purser access` and
-// whatever changes an audience later read an application the same way.
+// `purser set-access` read an application the same way.
 
 import (
 	"fmt"
