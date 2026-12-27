@@ -443,7 +443,8 @@ shared policies by id and never edits them. Before using them it reads both and
 checks that each is what its setting says: reusable, `allow`, nothing in require
 or exclude, and including exactly one email address (owner) or exactly the
 members group (members). If either configured policy fails, or both settings name
-one policy, neither is used.
+one policy, neither is used. The refusal counts the kinds of rule it found, such as
+`include: 1 login_method`, and never prints what is inside one.
 
 **Who may reach an application is set when it is created, and `provision-service`
 never changes it** — [`set-access`](#opening-an-app-or-closing-it) does. Against an existing application the step succeeds only when
