@@ -111,7 +111,7 @@ func (p *AccessProvisioner) wrongPolicy(pol rawApp, variable, rule string) error
 }
 
 // ruleKinds are Cloudflare's documented Access rule kinds, and the only text
-// from inside a rule that describeRules prints. Three are listed in both of the
+// from inside a rule that describeRules prints. Two are listed in both of the
 // spellings Cloudflare uses.
 var ruleKinds = map[string]bool{
 	"any_valid_service_token":   true,
