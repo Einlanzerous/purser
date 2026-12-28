@@ -19,6 +19,8 @@ const (
 	selfPolicyVar    = "PURSER_CF_ACCESS_SELF_POLICY_ID"
 	membersPolicyVar = "PURSER_CF_ACCESS_MEMBERS_POLICY_ID"
 	groupVar         = "PURSER_CF_ACCESS_GROUP_ID"
+	membersDomainVar = "PURSER_CF_ACCESS_MEMBERS_DOMAIN"
+	accountVar       = "PURSER_CF_ACCOUNT_ID"
 )
 
 // listPolicies returns every reusable policy in the account. The account
@@ -60,12 +62,11 @@ func (p *AccessProvisioner) verifyPolicies(all []rawApp) (policySet, error) {
 		if err != nil {
 			return none, err
 		}
-		key, body, ok := soleRule(pol)
-		email := mapStr(body, "email")
-		if !ok || key != "email" || len(body) != 1 || strings.Count(email, "@") != 1 {
-			return none, p.wrongPolicy(pol, selfPolicyVar, "it must include exactly one email address and nothing else")
+		byAccount, why := ownerRule(pol, p.cfg.AccountID)
+		if why != "" {
+			return none, p.wrongPolicy(pol, selfPolicyVar, why)
 		}
-		set.self = self
+		set.self, set.selfIsAccount = self, byAccount
 	}
 
 	if members != "" && p.cfg.GroupID != "" {
@@ -73,12 +74,124 @@ func (p *AccessProvisioner) verifyPolicies(all []rawApp) (policySet, error) {
 		if err != nil {
 			return none, err
 		}
-		if !includesOnlyGroup(pol, p.cfg.GroupID) {
-			return none, p.wrongPolicy(pol, membersPolicyVar, "it must include the members group ("+groupVar+") and nothing else")
+		hasDomain, why := membersRules(pol, p.cfg.GroupID, p.cfg.MembersDomain)
+		if why != "" {
+			return none, p.wrongPolicy(pol, membersPolicyVar, why)
 		}
-		set.members = members
+		set.members, set.membersDomain = members, hasDomain
 	}
 	return set, nil
+}
+
+// ownerRule checks the owner-only policy's include (SERV-519): one email
+// address, or the members of this Cloudflare account. why is "" when it passes,
+// and never holds a value from the rule.
+//
+// Only an account id that is absent means "this account", as Cloudflare
+// documents. One that is present and empty is refused, and so is every account
+// rule while PURSER_CF_ACCOUNT_ID is unset, so empty never matches empty.
+func ownerRule(pol rawApp, account string) (byAccount bool, why string) {
+	key, body, ok := soleRule(pol)
+	switch {
+	case ok && key == "email" && len(body) == 1 && strings.Count(mapStr(body, "email"), "@") == 1:
+		return false, ""
+	case !ok || key != "cloudflare_account_member":
+		return false, "it must include exactly one email address, or the members of this Cloudflare account, and nothing else"
+	case account == "":
+		return false, "its cloudflare_account_member rule cannot be checked while " + accountVar + " is not set"
+	case len(body) == 0:
+		return true, ""
+	}
+	id := mapStr(body, "account_id")
+	switch {
+	case len(body) != 1 || id == "":
+		return false, "its cloudflare_account_member rule must hold one account id, or nothing"
+	case id != account:
+		return false, "its cloudflare_account_member rule names another account than " + accountVar
+	}
+	return true, ""
+}
+
+// membersRules checks the members policy's include (SERV-519): the members
+// group once, and beside it at most the one email domain the setting names. The
+// setting and the policy must agree, and an unset one is reported only when
+// everything else fits.
+func membersRules(pol rawApp, group, setting string) (hasDomain bool, why string) {
+	const shape = "it must include the members group (" + groupVar + ") once and, beside it, at most the one email domain in " + membersDomainVar
+	setting = normalDomain(setting)
+	include, _ := pol["include"].([]any)
+	groups, domain := 0, ""
+	for _, raw := range include {
+		one := map[string]any{"include": []any{raw}}
+		if includesOnlyGroup(one, group) {
+			groups++
+			continue
+		}
+		key, body, ok := soleRule(one)
+		d := normalDomain(mapStr(body, "domain"))
+		if !ok || key != "email_domain" || len(body) != 1 || d == "" || domain != "" {
+			return false, shape
+		}
+		domain = d
+	}
+	switch {
+	case groups != 1:
+		return false, shape
+	case domain == "" && setting != "":
+		return false, membersDomainVar + " is set and the policy includes no email domain"
+	case domain == "":
+		return false, ""
+	case setting == "":
+		return false, "it includes an email domain, and " + membersDomainVar + ", which says which one to expect, is not set"
+	case domain != setting:
+		return false, "its email domain is not the one in " + membersDomainVar
+	}
+	return true, ""
+}
+
+// normalDomain is an email domain as it is compared: case, spaces around it and
+// a leading @ do not matter.
+func normalDomain(s string) string {
+	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s)), "@")
+}
+
+// admits says what each checked policy lets in, for `purser access`.
+func (s policySet) admits() []string {
+	var out []string
+	if s.self != "" {
+		who := "one email address"
+		if s.selfIsAccount {
+			who = "members of this Cloudflare account"
+		}
+		out = append(out, string(AudienceOwner)+": "+who)
+	}
+	if s.members != "" {
+		who := "the members group"
+		if s.membersDomain {
+			who += " and one email domain"
+		}
+		out = append(out, string(AudienceMembers)+": "+who)
+	}
+	return out
+}
+
+// onSharedMembers reports that an application uses the shared members policy,
+// not the private copy, which holds the group alone.
+func (s policySet) onSharedMembers(app rawApp) bool {
+	list, _ := app["policies"].([]any)
+	if s.members == "" || len(list) != 1 {
+		return false
+	}
+	pol, _ := list[0].(map[string]any)
+	return mapStr(pol, "id") == s.members
+}
+
+// domainNote says that an application also admits the members email domain.
+func domainNote(app rawApp, set policySet) string {
+	if !set.membersDomain || !set.onSharedMembers(app) {
+		return ""
+	}
+	return "also admits anyone with an address at the members email domain"
 }
 
 // sharedPolicy finds one configured policy and checks what both must satisfy.

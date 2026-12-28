@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -66,7 +68,12 @@ func (c *client) do(ctx context.Context, method, path string, body any) ([]byte,
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("cloudflare: %s %s: %w", method, path, err)
+		// http.Client's own error repeats the whole URL.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			ue.URL = maskAccount(ue.URL)
+		}
+		return nil, fmt.Errorf("cloudflare: %s %s: %w", method, maskAccount(path), err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
@@ -132,6 +139,14 @@ func (c *client) do(ctx context.Context, method, path string, body any) ([]byte,
 	return nil, e
 }
 
+var accountSegment = regexp.MustCompile(`/accounts/[^/?]+`)
+
+// maskAccount takes the account id out of a path that is about to be printed: a
+// preview shows these errors, and no message prints an account id (SERV-519).
+func maskAccount(path string) string {
+	return accountSegment.ReplaceAllString(path, "/accounts/…")
+}
+
 // apiError is a Cloudflare request that did not succeed, carrying the transport
 // status and the envelope's first error code alongside the message.
 //
@@ -149,13 +164,14 @@ type apiError struct {
 }
 
 func (e *apiError) Error() string {
+	path := maskAccount(e.Path)
 	switch {
 	case e.Body != "":
-		return fmt.Sprintf("cloudflare: %s %s: %d: %s", e.Method, e.Path, e.Status, e.Body)
+		return fmt.Sprintf("cloudflare: %s %s: %d: %s", e.Method, path, e.Status, e.Body)
 	case e.Message != "":
-		return fmt.Sprintf("cloudflare: %s %s: %d %s", e.Method, e.Path, e.Code, e.Message)
+		return fmt.Sprintf("cloudflare: %s %s: %d %s", e.Method, path, e.Code, e.Message)
 	default:
-		return fmt.Sprintf("cloudflare: %s %s: request unsuccessful (%d)", e.Method, e.Path, e.Status)
+		return fmt.Sprintf("cloudflare: %s %s: request unsuccessful (%d)", e.Method, path, e.Status)
 	}
 }
 

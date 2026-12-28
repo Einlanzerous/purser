@@ -770,7 +770,9 @@ Blocking withholds changes, not the report: a record that already matches is
 already published, so it is still reported and still adopted.
 
 **Who may reach it (SERV-509).** A gate references one of two reusable Access
-policies by id, verified before use. The audience is set when the application is
+policies by id, verified before use: owner only is one email address or the
+members of the Cloudflare account, and members is the shared group plus, at most,
+the one email domain in `PURSER_CF_ACCESS_MEMBERS_DOMAIN` (SERV-519). The audience is set when the application is
 created and `provision-service` never changes it: a different one on an existing
 application is `refused`. Audiences are classified by allow-list, a hostname is
 looked for under every hostname an application lists, and the hostnames in

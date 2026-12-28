@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -137,5 +138,70 @@ func TestParseAudienceFlag(t *testing.T) {
 		if got, err := parseAudienceFlag(in); err == nil {
 			t.Errorf("%q accepted as %q", in, got)
 		}
+	}
+}
+
+// The real shared policies let in people a table of addresses cannot hold, and
+// the preview says so in both directions (SERV-519).
+func TestSetAccessCLI_SaysWhoIsNotListed(t *testing.T) {
+	const (
+		domainIn   = "Anyone with an address at the members email domain gets in too."
+		domainOut  = "Anyone with an address at the members email domain loses access too."
+		ownerNote  = "The owner is not named here: Self-Only lets in members of the Cloudflare account, not an address."
+		neither    = "A member of the Cloudflare account, the owner included, who is neither in the members group nor at the members email domain loses access."
+		notInGroup = "A member of the Cloudflare account, the owner included, who is not in the members group loses access."
+		keeps      = "Members of the Cloudflare account keep access, even if listed here."
+		noOne      = "no one gains or loses access"
+	)
+	all := []string{domainIn, domainOut, ownerNote, neither, notInGroup, keeps, noOne}
+	open, closing := cloudflare.AudienceMembers, cloudflare.AudienceOwner
+	cases := map[string]struct {
+		to              cloudflare.Audience
+		account, domain bool
+		people          []string
+		want            []string
+	}{
+		"open, account and domain":   {open, true, true, []string{"ada@example.com"}, []string{domainIn, ownerNote, neither}},
+		"open, account only":         {open, true, false, []string{"ada@example.com"}, []string{ownerNote, notInGroup}},
+		"open, domain only":          {open, false, true, []string{"ada@example.com"}, []string{domainIn}},
+		"open, older shapes":         {open, false, false, []string{"ada@example.com"}, nil},
+		"open, no one named":         {open, true, true, nil, []string{domainIn, ownerNote, neither}},
+		"open, older, no one named":  {open, false, false, nil, []string{noOne}},
+		"close, account and domain":  {closing, true, true, []string{"ada@example.com"}, []string{domainOut, keeps}},
+		"close, account only":        {closing, true, false, []string{"ada@example.com"}, []string{keeps}},
+		"close, domain only":         {closing, false, true, []string{"ada@example.com"}, []string{domainOut}},
+		"close, no one named":        {closing, true, true, nil, []string{domainOut, keeps}},
+		"close, older, no one named": {closing, false, false, nil, []string{noOne}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			target := cloudflare.AccessTarget{Hostname: "cook.example.com", Now: closing, Gain: tc.people, DomainMoves: tc.domain}
+			if tc.to == closing {
+				target.Now, target.Gain, target.Lose = open, nil, tc.people
+			}
+			_, out, _ := runSet(&fakeChanger{plan: cloudflare.AccessPlan{To: tc.to, OwnerIsAccount: tc.account,
+				Targets: []cloudflare.AccessTarget{target}}}, false, someNames)
+			wantAll(t, out, tc.want...)
+			for _, line := range all {
+				if strings.Contains(out, line) && !slices.Contains(tc.want, line) {
+					t.Errorf("output should not say %q:\n%s", line, out)
+				}
+			}
+		})
+	}
+}
+
+func TestSetAccessCLI_TheUnlistedAreTiedToTheAppsTheyAreTrueOf(t *testing.T) {
+	plan := cloudflare.AccessPlan{To: cloudflare.AudienceOwner, OwnerIsAccount: true, Targets: []cloudflare.AccessTarget{
+		{Hostname: "cook.example.com", Now: cloudflare.AudienceMembers, DomainMoves: true},
+		{Hostname: "old.example.com", Now: cloudflare.AudienceMembers},
+	}}
+	_, out, _ := runSet(&fakeChanger{plan: plan}, false, someNames)
+	wantAll(t, out, "loses access too. (cook.example.com)\n")
+
+	// Nothing changes, so there is nobody to mention.
+	plan.Targets = []cloudflare.AccessTarget{{Hostname: "cook.example.com", Now: cloudflare.AudienceOwner}}
+	if _, out, _ := runSet(&fakeChanger{plan: plan}, false, someNames); strings.Contains(out, "Cloudflare account") {
+		t.Errorf("output:\n%s", out)
 	}
 }

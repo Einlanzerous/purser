@@ -163,7 +163,7 @@ func printAccessPlan(out, errOut io.Writer, plan cloudflare.AccessPlan, names ma
 		case t.Unlisted != "":
 			change = "who gains or loses access could not be listed"
 		default:
-			change = peopleChange(t, names)
+			change = peopleChange(t, names, plan.OwnerIsAccount)
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", t.Hostname, now, after, change)
 	}
@@ -184,6 +184,7 @@ func printAccessPlan(out, errOut io.Writer, plan cloudflare.AccessPlan, names ma
 	if plan.Refused() {
 		return
 	}
+	printUnnamedChanges(out, plan)
 	if plan.To == cloudflare.AudienceMembers {
 		fmt.Fprintln(out, "Anyone invited later gets in too.")
 		fmt.Fprintln(out, "An app can also keep its own list of who may sign in (Alembic does), which this does not change.")
@@ -192,8 +193,52 @@ func printAccessPlan(out, errOut io.Writer, plan cloudflare.AccessPlan, names ma
 	}
 }
 
+// printUnnamedChanges says who gains or loses access without being in the table:
+// the members email domain, and the Cloudflare account's members when they are
+// who the owner-only policy admits (SERV-519).
+func printUnnamedChanges(out io.Writer, plan cloudflare.AccessPlan) {
+	var changing, domain []string
+	for _, t := range plan.Targets {
+		if t.Now != plan.To {
+			changing = append(changing, t.Hostname)
+		}
+		if t.DomainMoves {
+			domain = append(domain, t.Hostname)
+		}
+	}
+	if len(changing) == 0 {
+		return
+	}
+	// Named only when it is not true of every hostname in the table.
+	at := func(hosts []string) string {
+		if len(hosts) == len(plan.Targets) {
+			return ""
+		}
+		return " (" + strings.Join(hosts, ", ") + ")"
+	}
+
+	if plan.To == cloudflare.AudienceMembers {
+		stillIn := "not in the members group"
+		if len(domain) > 0 {
+			fmt.Fprintf(out, "Anyone with an address at the members email domain gets in too.%s\n", at(domain))
+			stillIn = "neither in the members group nor at the members email domain"
+		}
+		if plan.OwnerIsAccount {
+			fmt.Fprintln(out, "The owner is not named here: Self-Only lets in members of the Cloudflare account, not an address.")
+			fmt.Fprintf(out, "A member of the Cloudflare account, the owner included, who is %s loses access.%s\n", stillIn, at(changing))
+		}
+		return
+	}
+	if len(domain) > 0 {
+		fmt.Fprintf(out, "Anyone with an address at the members email domain loses access too.%s\n", at(domain))
+	}
+	if plan.OwnerIsAccount {
+		fmt.Fprintln(out, "Members of the Cloudflare account keep access, even if listed here. Any who did not have it gain it.")
+	}
+}
+
 // peopleChange is the CHANGE column: who gains and who loses, by name.
-func peopleChange(t cloudflare.AccessTarget, names map[string]string) string {
+func peopleChange(t cloudflare.AccessTarget, names map[string]string, ownerIsAccount bool) string {
 	var parts []string
 	for _, side := range []struct {
 		emails []string
@@ -213,6 +258,9 @@ func peopleChange(t cloudflare.AccessTarget, names map[string]string) string {
 			noun, verb = "person", side.verb+"s"
 		}
 		parts = append(parts, fmt.Sprintf("%d %s %s access: %s", len(who), noun, verb, strings.Join(who, ", ")))
+	}
+	if len(parts) == 0 && (t.DomainMoves || ownerIsAccount) {
+		return "no one who can be named; see below"
 	}
 	if len(parts) == 0 {
 		return "no one gains or loses access"

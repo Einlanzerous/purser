@@ -232,6 +232,9 @@ type CloudflareConfig struct {
 	// provisioner reads and checks both before using either.
 	SelfPolicyID    string // PURSER_CF_ACCESS_SELF_POLICY_ID
 	MembersPolicyID string // PURSER_CF_ACCESS_MEMBERS_POLICY_ID
+	// MembersDomain is the one email domain the members policy may admit beside
+	// the group (SERV-519). Undefaulted: unset, a policy with one is refused.
+	MembersDomain string // PURSER_CF_ACCESS_MEMBERS_DOMAIN
 
 	// ZoneID and TunnelID are the service spin-up axis's coordinates (PRSR-22):
 	// the zone DNS records get created in, and the cloudflared tunnel whose
@@ -330,6 +333,7 @@ func Load() Config {
 			Launcher:        os.Getenv("PURSER_LAUNCHER_URL"),
 			SelfPolicyID:    strings.TrimSpace(os.Getenv("PURSER_CF_ACCESS_SELF_POLICY_ID")),
 			MembersPolicyID: strings.TrimSpace(os.Getenv("PURSER_CF_ACCESS_MEMBERS_POLICY_ID")),
+			MembersDomain:   strings.TrimSpace(os.Getenv("PURSER_CF_ACCESS_MEMBERS_DOMAIN")),
 
 			ZoneID:   os.Getenv("PURSER_CF_ZONE_ID"),
 			TunnelID: os.Getenv("PURSER_CF_TUNNEL_ID"),

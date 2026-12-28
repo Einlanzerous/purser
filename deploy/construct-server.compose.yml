@@ -38,6 +38,9 @@
       # list only `self` is accepted and nothing can be opened.
       - PURSER_CF_ACCESS_SELF_POLICY_ID=${PURSER_CF_ACCESS_SELF_POLICY_ID:-}
       - PURSER_CF_ACCESS_MEMBERS_POLICY_ID=${PURSER_CF_ACCESS_MEMBERS_POLICY_ID:-}
+      # The one email domain the members policy also admits (SERV-519). The two
+      # must agree, or neither shared policy is used.
+      - PURSER_CF_ACCESS_MEMBERS_DOMAIN=${PURSER_CF_ACCESS_MEMBERS_DOMAIN:-}
       - PURSER_OWNER_ONLY_HOSTS=${PURSER_OWNER_ONLY_HOSTS:-}
       - PURSER_CF_TEAM_DOMAIN=zero-gravity-industries.cloudflareaccess.com
       # Service spin-up coordinates (PRSR-22). Unread until those connectors

@@ -441,8 +441,20 @@ Two orderings are load-bearing rather than cosmetic:
 Omitting it means `self`, on the CLI and over HTTP. Purser references the two
 shared policies by id and never edits them. Before using them it reads both and
 checks that each is what its setting says: reusable, `allow`, nothing in require
-or exclude, and including exactly one email address (owner) or exactly the
-members group (members). If either configured policy fails, or both settings name
+or exclude, and including only this:
+
+- **owner:** exactly one rule, either one email address or the members of this
+  Cloudflare account (`cloudflare_account_member`). That rule must name
+  `PURSER_CF_ACCOUNT_ID` or no account at all, which Cloudflare reads as the
+  current one. An account id that is there but empty is refused, and so is any
+  account rule while `PURSER_CF_ACCOUNT_ID` is unset. **Anyone added to the
+  Cloudflare account gets into every owner-only app**, and Purser still calls it
+  owner only.
+- **members:** the members group and, if `PURSER_CF_ACCESS_MEMBERS_DOMAIN` is
+  set, that one email domain. The setting and the policy must agree. Anyone with
+  an address at the domain gets in without being in the group.
+
+If either configured policy fails, or both settings name
 one policy, neither is used. The refusal counts the kinds of rule it found, such as
 `include: 1 login_method`, and never prints what is inside one.
 
@@ -577,7 +589,15 @@ Nothing changed; add --apply.
 ```
 
 People are the members group, by the name Purser has recorded and otherwise by
-address. The owner is listed too if they would gain or lose access.
+address. The owner is listed too if they would gain or lose access, when the
+owner-only policy names an address.
+
+Some people cannot be listed, and lines under the table say so. When the members
+policy has an email domain, anyone at it gains or loses access with the change.
+When the owner-only policy admits the Cloudflare account's members, the owner is
+not named, and **opening an app takes access away from an account member who is
+in neither the members group nor the domain, the owner included**; closing one
+lets every account member in.
 
 - **It takes only an `owner only` or `members` application.** `custom`,
   `bookmark` and `unreadable` ones are refused and stay a dashboard job, locked
@@ -608,7 +628,7 @@ address. The owner is listed too if they would gain or lose access.
 
 `purser access` lists every Access application with its name, audience,
 policies, id, AUD, last change and logo, the reusable policies with their ids,
-and the locked hostnames. It reads Cloudflare only (no database) and writes
+what each shared policy that passed its checks admits, and the locked hostnames. It reads Cloudflare only (no database) and writes
 nothing. Every other application covering a listed hostname — a wildcard, an
 extra hostname, a path — is shown beside it.
 
@@ -869,13 +889,14 @@ Env vars, `PURSER_`-prefixed, with a `DATABASE_URL` fallback — see
 `PURSER_CF_*`, `PURSER_OWNER_ONLY_HOSTS`, `PURSER_LAUNCHER_URL`,
 `PURSER_SMTP_*`.
 
-Three settings decide who a spin-up may let in. Purser always starts, whatever
+Four settings decide who a spin-up may let in. Purser always starts, whatever
 they contain; only the actions that need one are affected.
 
 | setting | what it is | when it is missing |
 |---|---|---|
 | `PURSER_CF_ACCESS_SELF_POLICY_ID` | id of the reusable owner-only policy | `self` and `set-access --to self` are `unavailable`, and `set-access --to members` refuses an owner-only app |
 | `PURSER_CF_ACCESS_MEMBERS_POLICY_ID` | id of the reusable members policy | `gated` and `set-access --to members` are `unavailable`, and `set-access --to self` refuses an app using that policy |
+| `PURSER_CF_ACCESS_MEMBERS_DOMAIN` | the one email domain the members policy may also admit; case and a leading `@` are ignored | right for a policy with no domain. One that has a domain is refused, and then neither shared policy is used: nothing can be created with a gate, opened or closed |
 | `PURSER_OWNER_ONLY_HOSTS` | comma-separated hostnames that stay owner-only | only `self` is accepted, for every hostname, and nothing can be opened |
 
 `purser access` prints the reusable policies and their ids.
