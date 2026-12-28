@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.2](https://github.com/Einlanzerous/purser/compare/v0.20.1...v0.20.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **access:** accept the two shared policies the estate really uses (SERV-519) ([#74](https://github.com/Einlanzerous/purser/issues/74)) ([335faea](https://github.com/Einlanzerous/purser/commit/335faea86017d2cc09f9d66ebb307c8c1ac1a014))
+
 ## [0.20.1](https://github.com/Einlanzerous/purser/compare/v0.20.0...v0.20.1) (2026-12-27)
 
 
