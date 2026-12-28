@@ -307,8 +307,10 @@ reference to `refuseContested` (removed from the code) is reworded in the prune-
   is reported only when everything else fits, which is what makes a check without
   the value useful.
   The private copy is not widened: with a domain beside the group it is `custom`.
-  Neither shape can be listed as people, so the preview says who it leaves out,
-  and no message prints the domain or an account id.
+  Neither shape can be listed as people, so the preview says who it leaves out.
+  No policy refusal, `set-access` preview or `purser access` listing prints the
+  domain or an account id. (A teardown or prune line does print the account id it
+  recorded as an application's parent.)
 - **`set-access` is the one thing that changes an audience** (SERV-510,
   `setaccess.go`). Re-running a spin-up must not be able to widen a gate, so
   opening and closing is its own command with its own preview.

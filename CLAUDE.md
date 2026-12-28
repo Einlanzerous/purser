@@ -214,8 +214,9 @@ The tree is the directory tour. Only the rules the tree does not show:
   is used only after `verifyPolicies` checked the policy it names: owner is one
   email address or this Cloudflare account's members, members is the group and at
   most the one domain in `PURSER_CF_ACCESS_MEMBERS_DOMAIN` (SERV-519). Only that
-  check knows the domain: an app's private policy with one is `custom`. No message
-  prints the domain or an account id.
+  check knows the domain: an app's private policy with one is `custom`. No policy
+  refusal, `set-access` preview or `purser access` listing prints the domain or an
+  account id.
 - **`PURSER_OWNER_ONLY_HOSTS` fails closed.** Unset, blank or malformed means
   only `self` anywhere (`spinup.LockList`, zero value included). Purser still
   starts.

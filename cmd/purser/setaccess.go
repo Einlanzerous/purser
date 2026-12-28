@@ -224,7 +224,7 @@ func printUnnamedChanges(out io.Writer, plan cloudflare.AccessPlan) {
 			stillIn = "neither in the members group nor at the members email domain"
 		}
 		if plan.OwnerIsAccount {
-			fmt.Fprintln(out, "The owner is not named here: Self-Only lets in members of the Cloudflare account, not an address.")
+			fmt.Fprintln(out, "The owner is not named here: the owner-only policy lets in members of the Cloudflare account, not an address.")
 			fmt.Fprintf(out, "A member of the Cloudflare account, the owner included, who is %s loses access.%s\n", stillIn, at(changing))
 		}
 		return

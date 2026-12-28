@@ -141,8 +141,9 @@ func (c *client) do(ctx context.Context, method, path string, body any) ([]byte,
 
 var accountSegment = regexp.MustCompile(`/accounts/[^/?]+`)
 
-// maskAccount takes the account id out of a path that is about to be printed: a
-// preview shows these errors, and no message prints an account id (SERV-519).
+// maskAccount takes the account id out of a request path that is about to be
+// printed: the set-access preview shows these errors, and prints no account id
+// (SERV-519).
 func maskAccount(path string) string {
 	return accountSegment.ReplaceAllString(path, "/accounts/…")
 }

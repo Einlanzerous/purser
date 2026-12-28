@@ -147,7 +147,7 @@ func TestSetAccessCLI_SaysWhoIsNotListed(t *testing.T) {
 	const (
 		domainIn   = "Anyone with an address at the members email domain gets in too."
 		domainOut  = "Anyone with an address at the members email domain loses access too."
-		ownerNote  = "The owner is not named here: Self-Only lets in members of the Cloudflare account, not an address."
+		ownerNote  = "The owner is not named here: the owner-only policy lets in members of the Cloudflare account, not an address."
 		neither    = "A member of the Cloudflare account, the owner included, who is neither in the members group nor at the members email domain loses access."
 		notInGroup = "A member of the Cloudflare account, the owner included, who is not in the members group loses access."
 		keeps      = "Members of the Cloudflare account keep access, even if listed here."
