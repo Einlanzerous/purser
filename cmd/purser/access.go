@@ -52,6 +52,13 @@ func printAccess(out, errOut io.Writer, l cloudflare.Listing) int {
 	for _, p := range l.Policies {
 		fmt.Fprintf(out, "  %s  %s\n", p.ID, p.Name)
 	}
+	fmt.Fprintln(out, "\nCHECKED POLICIES ADMIT")
+	if len(l.Admits) == 0 {
+		fmt.Fprintf(out, "  %s\n", dash)
+	}
+	for _, a := range l.Admits {
+		fmt.Fprintf(out, "  %s\n", a)
+	}
 	fmt.Fprintf(out, "\nLOCKED TO OWNER ONLY: %s\n", orDash(strings.Join(l.Locked, ", ")))
 	fmt.Fprintln(out, "\nAPPLICATIONS")
 	for _, a := range l.Apps {

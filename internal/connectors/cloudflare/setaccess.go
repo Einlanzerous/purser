@@ -41,6 +41,9 @@ type AccessTarget struct {
 	// Unlisted says why Gain and Lose could not be worked out. Only closing
 	// goes ahead without them.
 	Unlisted string
+	// DomainMoves: the members email domain gains access with this change when
+	// opening, and loses it when closing. Its people cannot be listed.
+	DomainMoves bool
 	// Beside are other applications that also cover the hostname.
 	Beside []CoveringApp
 	// Refused is why this application will not be touched.
@@ -53,6 +56,9 @@ type AccessTarget struct {
 type AccessPlan struct {
 	To      Audience
 	Targets []AccessTarget
+	// OwnerIsAccount: the owner-only policy admits the members of the
+	// Cloudflare account, so Gain and Lose cannot name the owner.
+	OwnerIsAccount bool
 
 	req     AccessRequest
 	set     policySet
@@ -122,7 +128,7 @@ func (p *AccessProvisioner) PlanAccess(ctx context.Context, req AccessRequest) (
 	if opening && set.members == "" || !opening && set.self == "" {
 		return out, fmt.Errorf("%w: cloudflare: no checked policy for %s, so nothing can be changed", spinup.ErrRefused, req.To)
 	}
-	out.set = set
+	out.set, out.OwnerIsAccount = set, set.selfIsAccount
 
 	apps, err := p.listApps(ctx)
 	if err != nil {
@@ -167,6 +173,12 @@ func (p *AccessProvisioner) PlanAccess(ctx context.Context, req AccessRequest) (
 			}
 		}
 		if t.Refused == nil && t.Now != req.To {
+			t.DomainMoves = set.membersDomain && (opening || set.onSharedMembers(t.app))
+			// An owner at the members email domain is let in by it.
+			members := members
+			if t.DomainMoves && strings.HasSuffix(owner, "@"+normalDomain(p.cfg.MembersDomain)) {
+				members = append(slices.Clone(members), owner)
+			}
 			switch {
 			case membersErr != nil:
 				t.Unlisted = membersErr.Error()
@@ -317,6 +329,9 @@ func (p *AccessProvisioner) recheck(ctx context.Context, plan AccessPlan, from i
 			return fresh, fmt.Errorf("%w: cloudflare: the application for %s changed since the check — run it again to see what it is now",
 				spinup.ErrRefused, now.Hostname)
 		}
+	}
+	if fresh.set != plan.set {
+		return fresh, fmt.Errorf("%w: cloudflare: who the shared policies let in changed since the check — run it again to see who that is now", spinup.ErrRefused)
 	}
 	if plan.To != AudienceOwner && !slices.Equal(fresh.members, plan.members) {
 		return fresh, fmt.Errorf("%w: cloudflare: the members group changed since the check — run it again to see who would get in", spinup.ErrRefused)
@@ -487,7 +502,8 @@ func (p *AccessProvisioner) groupEmails(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// ownerEmail is the address the verified owner policy admits, or "".
+// ownerEmail is the address the verified owner policy admits, or "" when it
+// admits the Cloudflare account's members instead.
 func ownerEmail(policies []rawApp, id string) string {
 	for _, pol := range policies {
 		if id != "" && appStr(pol, "id") == id {

@@ -296,6 +296,21 @@ reference to `refuseContested` (removed from the code) is reworded in the prune-
   exclude). Everything else is `custom` or `unreadable`. The two shared ids are
   used only after `verifyPolicies` has read the policies: both pass or neither
   is used, because swapped or equal ids are one mistake about two settings.
+- **The shared policies pass in exactly these shapes** (SERV-509, SERV-519).
+  Include rules are alternatives, so an extra one always lets more people in.
+  Owner: one `email` rule, or one `cloudflare_account_member` rule whose
+  `account_id` is `PURSER_CF_ACCOUNT_ID` or absent (Cloudflare: the current
+  account). Present and empty, null or not text is refused, and with
+  `PURSER_CF_ACCOUNT_ID` unset every account rule is, so empty never matches
+  empty. Members: the group once, and at most one `email_domain`, equal to
+  `PURSER_CF_ACCESS_MEMBERS_DOMAIN`. Set with no domain rule is refused too. Unset
+  is reported only when everything else fits, which is what makes a check without
+  the value useful.
+  The private copy is not widened: with a domain beside the group it is `custom`.
+  Neither shape can be listed as people, so the preview says who it leaves out.
+  No policy refusal, `set-access` preview or `purser access` listing prints the
+  domain or an account id. (A teardown or prune line does print the account id it
+  recorded as an application's parent.)
 - **`set-access` is the one thing that changes an audience** (SERV-510,
   `setaccess.go`). Re-running a spin-up must not be able to widen a gate, so
   opening and closing is its own command with its own preview.

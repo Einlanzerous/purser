@@ -47,6 +47,12 @@ const (
 type policySet struct {
 	self    string
 	members string
+	// selfIsAccount: the owner policy admits the members of this Cloudflare
+	// account, so it names no address.
+	selfIsAccount bool
+	// membersDomain: the members policy also admits one email domain, whose
+	// people cannot be listed.
+	membersDomain bool
 	// group is the members Access group, which is all the private legacy copy
 	// is recognised by.
 	group string

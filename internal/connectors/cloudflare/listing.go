@@ -39,6 +39,8 @@ type ListedApp struct {
 type Listing struct {
 	Apps     []ListedApp
 	Policies []PolicyRef
+	// Admits says, for each shared policy that passed its checks, who it lets in.
+	Admits []string
 	// Locked are the locked hostnames; empty when the lock list is unusable.
 	Locked []string
 	// Notes explain why audiences read `unknown`.
@@ -72,6 +74,7 @@ func (p *AccessProvisioner) List(ctx context.Context, locks spinup.LockList) (Li
 	if err != nil {
 		out.Notes = append(out.Notes, err.Error())
 	}
+	out.Admits = set.admits()
 	for _, missing := range []struct{ name, value string }{
 		{selfPolicyVar, p.cfg.SelfPolicyID},
 		{membersPolicyVar, p.cfg.MembersPolicyID},

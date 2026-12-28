@@ -208,6 +208,7 @@ func accessConfig(cfg config.Config) cloudflare.AccessConfig {
 		GroupID:         cfg.Cloudflare.GroupID,
 		SelfPolicyID:    cfg.Cloudflare.SelfPolicyID,
 		MembersPolicyID: cfg.Cloudflare.MembersPolicyID,
+		MembersDomain:   cfg.Cloudflare.MembersDomain,
 		Logos:           placardResolver(cfg),
 	}
 }

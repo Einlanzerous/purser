@@ -132,6 +132,9 @@ type AccessConfig struct {
 	// gate references. Needed by AccessSelf and AccessGated respectively.
 	SelfPolicyID    string
 	MembersPolicyID string
+	// MembersDomain is the one email domain the members policy may also admit
+	// (SERV-519). Empty means it may admit none.
+	MembersDomain string
 
 	// HTTPClient talks to the Cloudflare API.
 	HTTPClient *http.Client
@@ -309,7 +312,8 @@ func (p *AccessProvisioner) Inspect(ctx context.Context, t spinup.Target) (spinu
 	if t.Spec.Access == spinup.AccessNone {
 		return p.inspectNone(t, l)
 	}
-	if _, err := p.check(ctx, t.Spec, l.own); err != nil {
+	set, err := p.check(ctx, t.Spec, l.own)
+	if err != nil {
 		return spinup.State{}, err
 	}
 	if l.own == nil {
@@ -321,7 +325,16 @@ func (p *AccessProvisioner) Inspect(ctx context.Context, t spinup.Target) (spinu
 		// rests on Access matching the more specific path first — so the
 		// operator should be told the more specific rule is there rather than
 		// have to know. Nobody knowing is how PRSR-41 stayed invisible.
-		return spinup.State{Detail: coResidentNote(l.beside)}, nil
+		detail := coResidentNote(l.beside)
+		if t.Spec.Access == spinup.AccessGated && set.membersDomain {
+			note := "will also admit anyone with an address at the members email domain"
+			if detail == "" {
+				detail = note
+			} else {
+				detail = joinNote(detail, note)
+			}
+		}
+		return spinup.State{Detail: detail}, nil
 	}
 
 	st := spinup.State{
@@ -331,7 +344,7 @@ func (p *AccessProvisioner) Inspect(ctx context.Context, t spinup.Target) (spinu
 	}
 	diffs, notes := p.diff(ctx, l.own, t.Spec)
 	st.Matches = len(diffs) == 0
-	st.Detail = joinNote(describeApp(l.own, append(diffs, notes...)), besideNote(l.beside))
+	st.Detail = joinNote(joinNote(describeApp(l.own, append(diffs, notes...)), domainNote(l.own, set)), besideNote(l.beside))
 	return st, nil
 }
 
@@ -405,7 +418,7 @@ func (p *AccessProvisioner) Ensure(ctx context.Context, t spinup.Target) (spinup
 		return spinup.Resource{
 			ExternalID: appStr(created, "id"),
 			ParentID:   p.cfg.AccountID,
-			Detail:     joinNote(describeApp(created, nil), logoNote),
+			Detail:     joinNote(joinNote(describeApp(created, nil), domainNote(created, set)), logoNote),
 		}, nil
 	}
 
@@ -418,7 +431,7 @@ func (p *AccessProvisioner) Ensure(ctx context.Context, t spinup.Target) (spinup
 	return spinup.Resource{
 		ExternalID: firstNonEmpty(appStr(updated, "id"), id),
 		ParentID:   p.cfg.AccountID,
-		Detail:     joinNote(describeApp(updated, nil), logoNote),
+		Detail:     joinNote(joinNote(describeApp(updated, nil), domainNote(updated, set)), logoNote),
 	}, nil
 }
 
