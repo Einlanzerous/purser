@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/Einlanzerous/purser/compare/v0.20.2...v0.21.0) (2026-12-29)
+
+
+### Features
+
+* **reissue:** fresh Catenary enrollment token for an existing person (SERV-534) ([#76](https://github.com/Einlanzerous/purser/issues/76)) ([915e118](https://github.com/Einlanzerous/purser/commit/915e118cc462ec52b42b79110a82317d586dafeb))
+
 ## [0.20.2](https://github.com/Einlanzerous/purser/compare/v0.20.1...v0.20.2) (2026-12-28)
 
 
