@@ -399,3 +399,41 @@ func TestMigration0004_ReclassifiesOnlyErrPendingFailures(t *testing.T) {
 		t.Errorf("a genuine failure must not be reclassified, got %s", got[broken.ID])
 	}
 }
+
+// RecordReissue writes the hash on an active account only, and never the status:
+// an offboard that landed during a reissue stays offboarded.
+func TestRecordReissue_OnlyAnActiveAccount(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	p, _, err := s.InsertPersonIfAbsent(ctx, "Ada", "ada@example.com", model.PersonHuman)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := s.EnsureService(ctx, "catenary", "Catenary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.UpsertAccount(ctx, model.Account{
+		PersonID: p.ID, ServiceID: svc.ID, ExternalID: "c-1", SecretHash: "old", Status: model.AccountActive,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.RecordReissue(ctx, a.ID, "new"); err != nil {
+		t.Fatalf("RecordReissue: %v", err)
+	}
+	if err := s.UpdateAccountStatus(ctx, a.ID, model.AccountDeprovisioned); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordReissue(ctx, a.ID, "newer"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("on a deprovisioned account: err = %v, want ErrNotFound", err)
+	}
+	got, err := s.AccountFor(ctx, p.ID, svc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SecretHash != "new" || got.Status != model.AccountDeprovisioned {
+		t.Errorf("hash=%q status=%q, want new/deprovisioned", got.SecretHash, got.Status)
+	}
+}

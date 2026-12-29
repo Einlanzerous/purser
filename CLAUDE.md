@@ -65,6 +65,12 @@ The tree is the directory tour. Only the rules the tree does not show:
   by `InsertPersonIfAbsent` and renamed only by `RenamePerson`; only `person add
   --rename` changes a name. `invite` reports a disagreement as
   `Result.NameConflict`. No name-setting upsert, no rename path in `invite`.
+- **`reissue` mints only for an account both sides call active** (SERV-534):
+  Purser's row, then the connector's `Reconcile`, same `external_id`. Catenary's
+  mint call also reactivates, so anything unconfirmed refuses with no `POST`, and
+  an answer other than `existing` delivers no token. It never creates a person,
+  account or invite row, and records the hash with `RecordReissue`, never
+  `UpsertAccount`.
 - **`invite` requires an email on every delivery method.** The address is the
   identity key and person id is what idempotency keys on. Never optional, never
   defaulted, never keyed on `--name`. Migration 0005 enforces it (`NOT VALID`).
