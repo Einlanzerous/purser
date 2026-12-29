@@ -40,6 +40,18 @@ connector (`catenary`, PRSR-50): "all four" read as "every connector".
   `RenamePerson`. **Only `person add --rename` may change a name.** Don't add a
   rename path to `invite`, and don't reintroduce a name-setting upsert — one
   command owning renames is what makes the guarantee checkable by grep.
+- **`reissue` mints only for an account both sides call active.** `invite` skips
+  an active account, so an existing person could not get a token for a second
+  device (SERV-534, from CANT-366 ruling 7). Catenary has no reissue-only
+  operation: `POST /accounts` is ensure, and ensure reactivates a deactivated
+  person. So the command reads Purser's row and then `GET /accounts`, and refuses
+  on anything but a confirmed active account with the recorded id (the id, because
+  an address can move to another account upstream). The window between the read
+  and the `POST` is accepted by the plan: both are operator commands. A
+  no-reactivate mode on the pinned contract was rejected there. The answer is
+  still checked, and anything but `existing` withholds the token. The hash is
+  written with a status-guarded update, because `UpsertAccount` writes `status`
+  and would flip a concurrent offboard back to active.
 - **`invite` requires an email, on every delivery method.** The address is the
   identity key and there is no second one. Without it the person row has no
   conflict target — `person_email_key` is partial on `email IS NOT NULL` — so

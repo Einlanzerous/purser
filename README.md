@@ -144,6 +144,26 @@ The connector is checked against Catenary's pinned `provision/openapi.yaml`
 provenance. Live provisioning/reconcile/deprovision against a deployed
 Catenary is CANT-133, not this ticket (PRSR-50).
 
+### Another device for someone already on Catenary
+
+`invite` skips a person whose Catenary account is already active, so it issues no
+second token. `reissue` does:
+
+```bash
+purser reissue --email ada@example.com --to catenary                  # prints the block to paste
+purser reissue --email ada@example.com --to catenary --deliver email  # mails it to them
+```
+
+- It acts at once; there is no `--apply`.
+- The new token **replaces any unused invitation** they had. Devices already
+  enrolled are not touched.
+- It refuses unless Purser's account is active and Catenary's `GET /accounts`
+  says active, so it does not reactivate somebody who was offboarded. An offboard
+  that lands between that check and the mint is undone upstream (accepted in
+  CANT-366); no token is delivered if the answer shows it, and `purser audit`
+  after an offboard finds it.
+- Only a hash of the token is stored.
+
 ## Onboarding bundles
 
 Most invites aren't "here's access to app X" — they're "welcome to the family,
@@ -234,6 +254,7 @@ its own heading in the same block.
 purser                       # run the HTTP server (default)
 purser serve                 # ditto
 purser invite --name NAME --email EMAIL [--to svc1,svc2] [--bundle NAME] [--role member|admin] [--deliver copypaste|email]
+purser reissue --email EMAIL --to catenary [--deliver copypaste|email]  # fresh token for an existing account
 purser person add --name NAME --email EMAIL [--type human|agent] [--rename] [--audit]
 purser person list [--to svc1,svc2] [--type human|agent] [--all] [--json]   # the roster
 purser person show --email EMAIL [--json]                  # one person in full

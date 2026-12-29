@@ -8,6 +8,7 @@
 //	purser                      # run the HTTP server (default)
 //	purser serve                # ditto
 //	purser invite --name … --email … --to switchyard,cloudflare
+//	purser reissue --email … --to catenary  # fresh enrollment token for an existing account
 //	purser offboard --email …   # revoke access; previews unless --apply
 //	purser provision-service --service … --hostname …  # stand up a service's edge
 //	purser teardown-service --service … --hostname …   # take it down; previews unless --apply
@@ -63,6 +64,8 @@ func main() {
 		runServe()
 	case "invite":
 		runInvite(args)
+	case "reissue":
+		runReissue(args)
 	case "offboard":
 		runOffboard(args)
 	case "provision-service":
@@ -85,7 +88,7 @@ func main() {
 		fmt.Println(version.Get().Version)
 	default:
 		fmt.Fprintf(os.Stderr, "purser: unknown command %q\n", cmd)
-		fmt.Fprintln(os.Stderr, "commands: serve, invite, offboard, provision-service, teardown-service, access, set-access, person, audit, reconcile, migrate, version")
+		fmt.Fprintln(os.Stderr, "commands: serve, invite, reissue, offboard, provision-service, teardown-service, access, set-access, person, audit, reconcile, migrate, version")
 		os.Exit(2)
 	}
 }
@@ -112,7 +115,7 @@ func requireNoOperands(fs *flag.FlagSet, usage string) {
 type app struct {
 	cfg   config.Config
 	store *store.Store
-	// svc is the person axis: invite, offboard, audit, reconcile.
+	// svc is the person axis: invite, reissue, offboard, audit, reconcile.
 	svc *invite.Service
 	// spin is the service spin-up axis (PRSR-22). A second orchestrator rather
 	// than a widened first one, for the reason internal/spinup exists at all:

@@ -222,6 +222,66 @@ func result(er ensureResponse) connector.Result {
 	}
 }
 
+// Reissue mints a fresh enrollment token for an account that already exists and
+// is active (SERV-534). The caller checks that first, with Reconcile: the same
+// POST /accounts would reactivate a deactivated person.
+//
+// The window between that check and this call is accepted (CANT-366 ruling 7).
+// What the answer shows about it is still acted on: anything but outcome
+// "existing" for the recorded id returns no token.
+//
+// No error here quotes a response body, unlike apiError: a body on this call can
+// carry the token. display_name is not sent, because nothing is being created.
+func (c *Connector) Reissue(ctx context.Context, in connector.Input) (connector.Result, error) {
+	email := strings.ToLower(strings.TrimSpace(in.Email))
+	if email == "" || in.ExternalID == "" {
+		return connector.Result{}, errors.New("catenary: reissue needs an email and the recorded account id")
+	}
+
+	status, raw, err := c.do(ctx, http.MethodPost, "/accounts", ensureRequest{Email: email})
+	if err != nil {
+		return connector.Result{}, err
+	}
+	if status != http.StatusOK && status != http.StatusCreated {
+		return connector.Result{}, fmt.Errorf("catenary: reissue: status %d", status)
+	}
+	var er ensureResponse
+	if err := json.Unmarshal(raw, &er); err != nil {
+		return connector.Result{}, errors.New("catenary: reissue: the answer could not be decoded")
+	}
+
+	switch {
+	case er.Outcome == "reactivated":
+		return connector.Result{}, errors.New("catenary: reissue: the account was deactivated after the check and this call reactivated it")
+	case er.Outcome == "created":
+		return connector.Result{}, errors.New("catenary: reissue: no account held this address by the time of the call, and this call created one")
+	case er.Outcome != "existing":
+		return connector.Result{}, errors.New("catenary: reissue: the answer did not say the account already existed")
+	case er.Account.ID != in.ExternalID:
+		return connector.Result{}, errors.New("catenary: reissue: the answer is for a different account than the recorded one")
+	case er.Account.Status != "active":
+		return connector.Result{}, errors.New("catenary: reissue: the answer does not say the account is active")
+	case er.EnrollmentToken == "":
+		return connector.Result{}, errors.New("catenary: reissue: the answer carried no enrollment token")
+	}
+
+	instructions := "In Catenary, paste this enrollment token on the sign-in screen. It enrolls " +
+		"one device, once, and replaces any earlier invitation you have not used."
+	label := "Enrollment token (single-use)"
+	if exp, err := time.Parse(timestampLayout, er.EnrollmentExpiresAt); err == nil {
+		when := exp.UTC().Format("2006-01-02 15:04 UTC")
+		label = "Enrollment token (single-use, expires " + when + ")"
+		instructions += " After it expires, ask for a new one."
+	}
+	return connector.Result{
+		ExternalID:   er.Account.ID,
+		Username:     er.Account.Handle,
+		Secret:       er.EnrollmentToken,
+		SecretLabel:  label,
+		Instructions: instructions,
+	}, nil
+}
+
 // Reconcile reports whether the person currently has access, read-only.
 //
 // Exists means status == "active", never "a row came back" — a deactivated
@@ -376,4 +436,7 @@ func apiError(op string, status int, raw []byte) error {
 }
 
 // Compile-time proof this satisfies the real contract.
-var _ connector.Connector = (*Connector)(nil)
+var (
+	_ connector.Connector = (*Connector)(nil)
+	_ connector.Reissuer  = (*Connector)(nil)
+)

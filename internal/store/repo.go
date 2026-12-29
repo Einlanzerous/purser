@@ -227,6 +227,26 @@ func (s *Store) UpdateAccountStatus(ctx context.Context, accountID uuid.UUID, st
 	return nil
 }
 
+// RecordReissue stores the hash of a newly issued credential on an account that
+// is still active, and returns ErrNotFound if it is not (SERV-534).
+//
+// Not UpsertAccount, which writes status: an offboard that landed while the
+// credential was being minted must not be flipped back to active by the record
+// of it.
+func (s *Store) RecordReissue(ctx context.Context, accountID uuid.UUID, secretHash string) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE account SET secret_hash = $2, updated_at = now()
+		WHERE id = $1 AND status = 'active'`,
+		accountID, secretHash)
+	if err != nil {
+		return fmt.Errorf("store: record reissue: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // UpsertAccount writes the durable access record for (person, service),
 // updating external_id/username/secret_hash/status on conflict. Returns the
 // stored row (with its id).

@@ -563,3 +563,26 @@ func TestCanDeprovision_IsNotRefused(t *testing.T) {
 		t.Errorf("Catenary can revoke; CanDeprovision should be nil, got %v", err)
 	}
 }
+
+// Reissue against the contract-checked double: an existing account gets a fresh
+// token; a deactivated one (the window after the caller's check) gets an error
+// and no token.
+func TestReissue_ExistingGetsATokenReactivatedDoesNot(t *testing.T) {
+	c, fake := newFixture(t)
+	a := fake.seed("ada@example.com", "ada", "Ada")
+	in := connector.Input{Email: "Ada@Example.com", ExternalID: a.ID}
+
+	res, err := c.Reissue(context.Background(), in)
+	if err != nil {
+		t.Fatalf("Reissue: %v", err)
+	}
+	if res.Secret == "" || res.ExternalID != a.ID {
+		t.Errorf("secret set=%v id=%q, want a token for %q", res.Secret != "", res.ExternalID, a.ID)
+	}
+
+	fake.account("ada@example.com").Status = "deactivated"
+	res, err = c.Reissue(context.Background(), in)
+	if err == nil || res.Secret != "" {
+		t.Fatalf("err=%v secret set=%v, want an error and no token", err, res.Secret != "")
+	}
+}
