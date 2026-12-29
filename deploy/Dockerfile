@@ -6,7 +6,7 @@
 #   docker build -f deploy/Dockerfile -t purser:latest .
 
 # 1) Build the static binary. Pure Go (pgx, net/http, net/smtp) => CGO disabled.
-FROM golang:1.26-bookworm AS build
+FROM golang:1.26-bookworm@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0 AS build
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
@@ -38,7 +38,7 @@ RUN CGO_ENABLED=0 go build -trimpath \
 
 # 2) Runtime: slim Alpine with ca-certificates (HTTPS to the Cloudflare API +
 #    SMTP TLS) and wget (busybox) for the compose healthcheck.
-FROM alpine:3.23 AS runtime
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS runtime
 RUN apk add --no-cache ca-certificates
 COPY --from=build /out/purser /usr/local/bin/purser
 ENV PURSER_ADDR=":4006"

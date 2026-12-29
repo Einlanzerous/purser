@@ -38,9 +38,9 @@ jobs:
       PURSER_TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/purser_test?sslmode=disable
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         id: changes
         with:
           filters: |
@@ -51,7 +51,7 @@ jobs:
               - "migrations/**"
               - ".github/workflows/backend.yml"
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         if: steps.changes.outputs.go == 'true'
         with:
           go-version-file: go.mod
