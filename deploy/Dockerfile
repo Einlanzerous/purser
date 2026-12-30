@@ -7,6 +7,8 @@
 
 # 1) Build the static binary. Pure Go (pgx, net/http, net/smtp) => CGO disabled.
 FROM golang:1.26-bookworm@sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0 AS build
+# Have the SBOM scan read this stage too (SERV-555).
+ARG BUILDKIT_SBOM_SCAN_STAGE=true
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
