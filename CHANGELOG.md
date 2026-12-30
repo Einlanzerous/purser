@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.22.0](https://github.com/Einlanzerous/purser/compare/v0.21.0...v0.22.0) (2026-12-30)
+
+
+### Features
+
+* lint and govulncheck in CI, and a non-root image (SERV-542) ([#80](https://github.com/Einlanzerous/purser/issues/80)) ([c4aa9c9](https://github.com/Einlanzerous/purser/commit/c4aa9c9af41a8f4b0ff1a0fb3e36ed933800c7f3))
+* **publish:** sign provenance and publish an SBOM for the image (SERV-555) ([#82](https://github.com/Einlanzerous/purser/issues/82)) ([c5f1367](https://github.com/Einlanzerous/purser/commit/c5f13678c09325d41b3a9773439562fc09e3406d))
+* **purser:** named, scoped API tokens that record who did what (SERV-551) ([#81](https://github.com/Einlanzerous/purser/issues/81)) ([3c048e7](https://github.com/Einlanzerous/purser/commit/3c048e7db953f564ea5a2e4dc96b8b9277e51aa0))
+
+
+### Maintenance
+
+* **ci:** pin actions to commit SHAs and base images to digests (SERV-540) ([#78](https://github.com/Einlanzerous/purser/issues/78)) ([c72d41f](https://github.com/Einlanzerous/purser/commit/c72d41f0424ce80973c2b6fd3a880b46da0571d1))
+
 ## [0.21.0](https://github.com/Einlanzerous/purser/compare/v0.20.2...v0.21.0) (2026-12-29)
 
 
