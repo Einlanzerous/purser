@@ -102,7 +102,8 @@ safe rather than half-provisioning someone.
   sha256 hash (`secret_ref` is reserved for a future vault). `status` is
   `active | stale | deprovisioned`; `stale` was added by `0002` (see
   [Audit & reconcile](#audit--reconcile)).
-- `invite` — one provisioning run for a person across services.
+- `invite` — one provisioning run for a person across services; `created_by`
+  says who made it.
 - `provision_task` — one service's slice of an invite; tracks attempts +
   last_error so a re-run retries only what failed. `status` is `pending |
   running | succeeded | skipped | failed | unavailable`; `unavailable` was added
@@ -117,6 +118,11 @@ the above (see [Service spin-up](#service-spin-up-epic-prsr-22)):
   lives in. **Unique on (lower(hostname), kind)** — this axis's idempotency key,
   case-folded because hostnames are. `service_key` is *not* a foreign key to
   `service`: a service being stood up need never be an invite target.
+  `created_by` and `changed_by` say who first recorded and last wrote the row.
+
+`0008` adds those columns and `invite.created_by` (NULL on older rows, meaning
+unknown) and `api_token`: `name`, `scope`, `token_sha256`, `created_at` and
+`revoked_at`, with one live row per (name, scope).
 
 ## Idempotency
 
@@ -248,9 +254,8 @@ alone; supplied and disagreeing, it is refused rather than silently dropped.
 `UpsertPerson` directly, so a mistyped `--name` on a re-invite — an ordinary
 thing to do, since invites are idempotent per (person × service) — renamed
 whoever held that address. It now keeps the stored name and reports the
-disagreement as `Result.NameConflict`: a warning on stderr, `name_conflict` over
-HTTP, and a server-side log line so a caller that ignores the field still leaves
-a record. Renaming stays exclusively with `person add --rename`.
+disagreement as `Result.NameConflict`, a warning on stderr. (The HTTP API never
+sees one: it refuses any recorded email, SERV-551.) Renaming stays exclusively with `person add --rename`.
 
 `UpsertPerson` itself is **gone** (PRSR-23). PRSR-20 moved the addressed path off
 it; requiring `--email` below removed its last caller, and it is deleted rather
@@ -266,8 +271,8 @@ before writing an invite row or provisioning anything. A name mismatch is the
 only evidence that a mistyped `--email` landed on a *different existing person*,
 and email delivery would mail that person working credentials before the
 operator could read a warning about it. Refusing costs a re-run; not refusing
-costs a credential sent to the wrong human. Over HTTP that refusal is a `409`
-carrying the disagreeing names, not a generic 500.
+costs a credential sent to the wrong human. Over HTTP the question does not
+arise, since a recorded email is a `409` on either delivery.
 
 The comparison ignores differences nobody can see — surrounding and repeated
 whitespace — but not case: a doubled space would otherwise block delivery
@@ -536,7 +541,16 @@ launcher cannot carry through.
 ## Security notes
 
 - Secrets are delivered once and persisted only as a hash.
-- The HTTP API is bearer-token protected (`PURSER_API_TOKEN`); it also relies on
+- **The HTTP API takes named, scoped bearer tokens** (SERV-551). `api_token`
+  holds name, scope and SHA-256; `internal/api/auth.go` reads it on every request
+  and `matchToken` there is the only comparison. The scopes `read`, `invite` and
+  `edge` are separate kinds, and `Server.v1` will not register a route without
+  one. The old `PURSER_API_TOKEN` is accepted for all three while set. `serve`
+  refuses to start with nothing to authenticate with unless
+  `PURSER_ALLOW_NO_TOKEN=true`, and revoked rows stay, so `/v1` never reopens.
+  An API invite refuses the admin preset, a recorded person and an existing
+  upstream account. The CLI checks no token. See the README, "The HTTP API and
+  its tokens". The API also relies on
   `construct_net`/Tailscale isolation.
 - Purser holds an admin-capable Switchyard token and (when configured) a
   Cloudflare Access-edit API token — treat the `.env` as sensitive.

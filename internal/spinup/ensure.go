@@ -46,8 +46,8 @@ type Store interface {
 	// ServiceResourcesForHostname returns every recorded resource for a
 	// hostname, including removed ones.
 	ServiceResourcesForHostname(ctx context.Context, hostname string) ([]model.ServiceResource, error)
-	// UpsertServiceResource records a resource as active.
-	UpsertServiceResource(ctx context.Context, r model.ServiceResource) (model.ServiceResource, error)
+	// UpsertServiceResource records a resource as active, written by actor.
+	UpsertServiceResource(ctx context.Context, actor string, r model.ServiceResource) (model.ServiceResource, error)
 	// MarkServiceResourceRemoved records that a recorded resource is gone.
 	//
 	// Separate from an upsert-with-a-status because only one of the two may ever
@@ -56,7 +56,7 @@ type Store interface {
 	// here unchanged — a teardown that didn't happen must never be recorded as
 	// one, because the lie outlives the error message and the next run reads the
 	// column.
-	MarkServiceResourceRemoved(ctx context.Context, id uuid.UUID) error
+	MarkServiceResourceRemoved(ctx context.Context, actor string, id uuid.UUID) error
 }
 
 // Service orchestrates spin-ups over a provisioner registry and store.
@@ -296,7 +296,14 @@ type Request struct {
 	// Naming a service that holds nothing here is not an error, so re-running
 	// the command that moved a hostname reports `ok` rather than refusing.
 	ReassignFrom string
+	// Actor is who is asking, recorded on every row the run writes: an API
+	// token's name or a model.Actor constant. Required with Apply (SERV-551).
+	Actor string
 }
+
+// errNoActor refuses a run that would write rows nobody is named on, before it
+// touches upstream.
+var errNoActor = errors.New("spinup: a run that applies needs an actor")
 
 // Result is the whole plan, or the whole apply.
 type Result struct {
@@ -451,6 +458,9 @@ func (f StepFinding) inPlace() bool {
 // the same reason per-service failures don't abort an invite — and here the
 // earlier steps may already have changed the edge.
 func (s *Service) Ensure(ctx context.Context, req Request) (*Result, error) {
+	if req.Apply && req.Actor == "" {
+		return nil, errNoActor
+	}
 	spec, err := req.Spec.Validate()
 	if err != nil {
 		return nil, err
@@ -520,10 +530,10 @@ func (s *Service) Ensure(ctx context.Context, req Request) (*Result, error) {
 				// Only reachable under a permitted reassignment — any other
 				// owner refused above — so this is the previous owner's orphan,
 				// and it moves with the hostname.
-				f, active[kind] = s.rebindOrphan(ctx, target, kind, rec, f, req.Apply)
+				f, active[kind] = s.rebindOrphan(ctx, req.Actor, target, kind, rec, f, req.Apply)
 			}
 		default:
-			f = s.ensureOne(ctx, target, kind, rec, hasRec, req.Apply, unmet)
+			f = s.ensureOne(ctx, req.Actor, target, kind, rec, hasRec, req.Apply, unmet)
 		}
 		done[kind] = f
 	}
@@ -547,7 +557,7 @@ func (s *Service) Ensure(ctx context.Context, req Request) (*Result, error) {
 			if locked != nil || accessUnsettled(done) {
 				unmet = withAccess(unmet)
 			}
-			done[kind] = s.pruneOne(ctx, target, kind, active[kind], done[kind], req.Apply, unmet)
+			done[kind] = s.pruneOne(ctx, req.Actor, target, kind, active[kind], done[kind], req.Apply, unmet)
 		}
 	}
 
@@ -753,14 +763,14 @@ func otherOwners(active map[model.ResourceKind]model.ServiceResource, key string
 // whether that has happened. A failed write gets the description back without
 // the clause, so `failed` never sits beside a line saying the row moved — found
 // by running the binary, where the first wording said "re-attributed" on a plan.
-func (s *Service) rebindOrphan(ctx context.Context, t Target, kind model.ResourceKind, rec model.ServiceResource, f StepFinding, apply bool) (StepFinding, model.ServiceResource) {
+func (s *Service) rebindOrphan(ctx context.Context, actor string, t Target, kind model.ResourceKind, rec model.ServiceResource, f StepFinding, apply bool) (StepFinding, model.ServiceResource) {
 	recorded := fmt.Sprintf("%s; recorded to %q", f.Detail, rec.ServiceKey)
 	f.Detail = fmt.Sprintf("%s, moving to %q with the hostname", recorded, t.Spec.Key)
 	f.Rebind = true
 	if !apply {
 		return f, rec
 	}
-	moved, err := s.record(ctx, t, kind, rec.ExternalID, rec.ParentID)
+	moved, err := s.record(ctx, actor, t, kind, rec.ExternalID, rec.ParentID)
 	if err != nil {
 		// Nothing upstream was touched: an ordinary failure to write a row.
 		f.Status, f.Detail, f.Err = StepFailed, recorded, err.Error()
@@ -816,7 +826,7 @@ func prunedBlockedDetail(unmet []model.ResourceKind) string {
 // edge, and MarkServiceResourceRemoved for the row, in that order and never the
 // other way round. A removal that didn't happen must never be recorded as one
 // (PRSR-17), so every unhappy path below leaves the row active for the next run.
-func (s *Service) pruneOne(ctx context.Context, t Target, kind model.ResourceKind, rec model.ServiceResource, f StepFinding, apply bool, unmet []model.ResourceKind) StepFinding {
+func (s *Service) pruneOne(ctx context.Context, actor string, t Target, kind model.ResourceKind, rec model.ServiceResource, f StepFinding, apply bool, unmet []model.ResourceKind) StepFinding {
 	prov, ok := s.registry.Get(kind)
 	if !ok {
 		// Still there, and the row still says so. Never "nothing to do".
@@ -882,7 +892,7 @@ func (s *Service) pruneOne(ctx context.Context, t Target, kind model.ResourceKin
 		f.Warning = rm.Warning
 	}
 
-	if err := s.store.MarkServiceResourceRemoved(ctx, rec.ID); err != nil {
+	if err := s.store.MarkServiceResourceRemoved(ctx, actor, rec.ID); err != nil {
 		// Gone upstream, live in the records — the opposite advice from failed,
 		// and never swallowed into it.
 		f.Status, f.Err = StepPrunedNotRecorded, err.Error()
@@ -982,7 +992,7 @@ func prunedTarget(rec model.ServiceResource) string {
 // Like offboardOne it returns no error: every outcome is a finding. Once a step
 // has changed the edge, aborting would discard the findings accumulated so far
 // and leave the operator with an error and no idea what was already created.
-func (s *Service) ensureOne(ctx context.Context, t Target, kind model.ResourceKind, rec model.ServiceResource, hasRec bool, apply bool, unmet []model.ResourceKind) StepFinding {
+func (s *Service) ensureOne(ctx context.Context, actor string, t Target, kind model.ResourceKind, rec model.ServiceResource, hasRec bool, apply bool, unmet []model.ResourceKind) StepFinding {
 	f := StepFinding{Kind: kind, DisplayName: string(kind)}
 
 	prov, ok := s.registry.Get(kind)
@@ -1056,7 +1066,7 @@ func (s *Service) ensureOne(ctx context.Context, t Target, kind model.ResourceKi
 	}
 
 	if f.Status == StepAdopt {
-		if _, err := s.record(ctx, t, kind, state.ExternalID, state.ParentID); err != nil {
+		if _, err := s.record(ctx, actor, t, kind, state.ExternalID, state.ParentID); err != nil {
 			// Nothing upstream was touched, so this is an ordinary failure to
 			// write a row — not applied-not-recorded, which asserts that the
 			// edge changed.
@@ -1100,7 +1110,7 @@ func (s *Service) ensureOne(ctx context.Context, t Target, kind model.ResourceKi
 	f.ExternalID = firstNonEmpty(res.ExternalID, state.ExternalID, rec.ExternalID)
 	parentID := firstNonEmpty(res.ParentID, state.ParentID, rec.ParentID)
 
-	if _, err := s.record(ctx, t, kind, f.ExternalID, parentID); err != nil {
+	if _, err := s.record(ctx, actor, t, kind, f.ExternalID, parentID); err != nil {
 		// The edge changed and the bookkeeping didn't. Reported as its own state
 		// and never swallowed: a teardown targets recorded ids, so until a later
 		// run adopts this back, Purser cannot remove what it just created.
@@ -1122,8 +1132,8 @@ func firstNonEmpty(vs ...string) string {
 }
 
 // record writes the durable "this exists at the edge" row.
-func (s *Service) record(ctx context.Context, t Target, kind model.ResourceKind, externalID, parentID string) (model.ServiceResource, error) {
-	return s.store.UpsertServiceResource(ctx, model.ServiceResource{
+func (s *Service) record(ctx context.Context, actor string, t Target, kind model.ResourceKind, externalID, parentID string) (model.ServiceResource, error) {
+	return s.store.UpsertServiceResource(ctx, actor, model.ServiceResource{
 		ServiceKey: t.Spec.Key,
 		Hostname:   t.Spec.Hostname,
 		Kind:       kind,

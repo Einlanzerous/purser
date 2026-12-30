@@ -86,7 +86,7 @@ func teardownFindingFor(t *testing.T, res *TeardownResult, kind model.ResourceKi
 }
 
 func req(apply bool) TeardownRequest {
-	return TeardownRequest{ServiceKey: "interlock", Hostname: teardownHost, Apply: apply}
+	return TeardownRequest{Actor: "cli", ServiceKey: "interlock", Hostname: teardownHost, Apply: apply}
 }
 
 // --- ordering ---------------------------------------------------------------

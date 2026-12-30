@@ -7,6 +7,7 @@ import (
 	"os"
 	"text/tabwriter"
 
+	"github.com/Einlanzerous/purser/internal/model"
 	"github.com/Einlanzerous/purser/internal/spinup"
 )
 
@@ -131,7 +132,7 @@ func runProvisionService(args []string) {
 	// os.Exit skips deferred calls and this command has non-zero exits that are
 	// not crashes, so the pool is closed explicitly rather than by a defer only
 	// the error paths would reach — the arrangement offboard uses.
-	code := provisionService(ctx, a, spinup.Request{Spec: spec, Apply: *apply, Prune: *prune, ReassignFrom: *from})
+	code := provisionService(ctx, a, spinup.Request{Spec: spec, Apply: *apply, Prune: *prune, ReassignFrom: *from, Actor: model.ActorCLI})
 	a.cleanup()
 	os.Exit(code)
 }

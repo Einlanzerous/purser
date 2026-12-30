@@ -1,12 +1,12 @@
 // Package api is Purser's thin HTTP surface over the two orchestrators. It is
 // deliberately small: a health check, an endpoint to run an invite, one to read
 // an invite's status, and one to stand up a service's edge. The CLI shares the
-// same orchestrators, so this is a convenience for automation (n8n, scripts)
-// rather than the primary interface.
+// same orchestrators, so this is a convenience for automation rather than the
+// primary interface. Who may call /v1 is in auth.go.
 package api
 
 import (
-	"crypto/subtle"
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -22,37 +22,53 @@ import (
 	"github.com/Einlanzerous/purser/internal/version"
 )
 
-// Server serves the Purser HTTP API.
-type Server struct {
-	svc      *invite.Service
-	spin     *spinup.Service
-	store    *store.Store
-	apiToken string
+// inviteReader is the one read the API makes of the store directly.
+type inviteReader interface {
+	InviteWithTasks(ctx context.Context, id uuid.UUID) (model.Invite, []model.ProvisionTask, error)
 }
 
-// New builds the API server. apiToken, when non-empty, is required as a bearer
-// token on the /v1 endpoints.
+// Server serves the Purser HTTP API.
+type Server struct {
+	svc   *invite.Service
+	spin  *spinup.Service
+	store inviteReader
+	auth  Auth
+	// routes is every /v1 pattern and the scope it needs, as Handler
+	// registered them.
+	routes map[string]model.TokenScope
+}
+
+// New builds the API server. auth decides who may call /v1; its zero value
+// refuses everything.
 //
 // spin may be nil, which disables the spin-up endpoint rather than panicking on
 // it — the composition root always supplies one, and a caller constructing this
 // for a narrower purpose should get a 503 naming the omission rather than a
 // crash on the first request.
-func New(svc *invite.Service, spin *spinup.Service, st *store.Store, apiToken string) *Server {
-	if apiToken == "" {
-		log.Printf("api: PURSER_API_TOKEN is empty — /v1 endpoints are UNAUTHENTICATED (fine only behind construct_net/Tailscale)")
-	}
-	return &Server{svc: svc, spin: spin, store: st, apiToken: apiToken}
+func New(svc *invite.Service, spin *spinup.Service, st inviteReader, auth Auth) *Server {
+	return &Server{svc: svc, spin: spin, store: st, auth: auth}
 }
 
-// Handler returns the mux with all routes registered.
+// Handler returns the mux with all routes registered. A /v1 route is added with
+// v1 and nothing else, so it cannot be added without choosing a scope.
 func (s *Server) Handler() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
-	mux.HandleFunc("POST /v1/invites", s.auth(s.handleCreateInvite))
-	mux.HandleFunc("GET /v1/invites/{id}", s.auth(s.handleGetInvite))
-	mux.HandleFunc("POST /v1/spinups", s.auth(s.handleSpinup))
-	mux.HandleFunc("POST /v1/teardowns", s.auth(s.handleTeardown))
+	s.routes = map[string]model.TokenScope{}
+	s.v1(mux, "POST /v1/invites", model.ScopeInvite, s.handleCreateInvite)
+	s.v1(mux, "GET /v1/invites/{id}", model.ScopeRead, s.handleGetInvite)
+	s.v1(mux, "POST /v1/spinups", model.ScopeEdge, s.handleSpinup)
+	s.v1(mux, "POST /v1/teardowns", model.ScopeEdge, s.handleTeardown)
 	return mux
+}
+
+// v1 registers a route behind the scope it needs.
+func (s *Server) v1(mux *http.ServeMux, pattern string, scope model.TokenScope, h http.HandlerFunc) {
+	if !scope.Valid() {
+		panic("api: " + pattern + " registered without a scope")
+	}
+	s.routes[pattern] = scope
+	mux.HandleFunc(pattern, s.require(pattern, scope, h))
 }
 
 // healthResponse is the body of `GET /healthz`.
@@ -135,6 +151,14 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 		Bundle:   req.Bundle,
 		Role:     req.Role,
 		Delivery: deliver,
+		Actor:    actorFrom(r.Context()),
+		NewOnly:  true,
+	}
+	// The admin preset asks Switchyard for an instance owner, which is for the
+	// CLI only (SERV-551). Refused before anything is written.
+	if req.Role != "" && !strings.EqualFold(req.Role, "member") {
+		writeError(w, http.StatusBadRequest, `role must be empty or "member" over the API; use `+"`purser invite`"+` for any other`)
+		return
 	}
 	// Validation errors are the caller's fault (400); a failure inside Run is an
 	// infrastructure error (500) and its raw text is not leaked to the client.
@@ -144,24 +168,17 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.svc.Run(r.Context(), inviteReq)
 	if err != nil {
-		// A refused email delivery is the caller's to fix, not an outage, and the
-		// message names what disagreed — returning "provisioning failed" with a
-		// 500 would hide the one thing they need in order to correct it.
-		// Validate can't catch this: it takes a database read to know.
-		if errors.Is(err, invite.ErrNameConflictOnEmail) {
+		// A recorded person is the state refusing, not an outage, and the
+		// message says what to do instead. Validate can't catch it: it takes a
+		// database write to know. It is also why name_conflict cannot happen
+		// here: a NewOnly run never meets a stored name.
+		if errors.Is(err, invite.ErrPersonExists) {
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
 		log.Printf("api: invite run failed: %v", err)
 		writeError(w, http.StatusInternalServerError, "provisioning failed")
 		return
-	}
-	// Logged as well as returned. name_conflict is an optional field, and a
-	// caller that doesn't read it would otherwise get exactly the silent rename
-	// behaviour PRSR-20 removed — server-side there would be no record at all.
-	if c := res.NameConflict; c != nil {
-		log.Printf("api: invite %s: %s is recorded as %q, not %q — kept the recorded name",
-			res.InviteID, c.Email, c.Stored, c.Requested)
 	}
 	writeJSON(w, http.StatusOK, newInviteResponse(res))
 }
@@ -266,7 +283,10 @@ func (s *Server) handleSpinup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := s.spin.Ensure(r.Context(), spinup.Request{Spec: spec, Apply: req.Apply, Prune: req.Prune, ReassignFrom: req.ReassignFrom})
+	res, err := s.spin.Ensure(r.Context(), spinup.Request{
+		Spec: spec, Apply: req.Apply, Prune: req.Prune, ReassignFrom: req.ReassignFrom,
+		Actor: actorFrom(r.Context()),
+	})
 	if err != nil {
 		// Everything a provisioner did or failed to do is a finding, so this is
 		// only reached for a request that could not be attempted: an
@@ -360,6 +380,7 @@ func (s *Server) handleTeardown(w http.ResponseWriter, r *http.Request) {
 		ServiceKey: req.Service,
 		Hostname:   req.Hostname,
 		Apply:      req.Apply,
+		Actor:      actorFrom(r.Context()),
 	}
 	// Validated here so a malformed request is a 400 rather than a 500. Teardown
 	// validates again — it is the orchestrator's own precondition and not
@@ -408,22 +429,6 @@ func (s *Server) handleTeardown(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, newTeardownResponse(res))
-}
-
-// auth wraps a handler with bearer-token check when an API token is configured.
-func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.apiToken != "" {
-			const prefix = "Bearer "
-			h := r.Header.Get("Authorization")
-			if !strings.HasPrefix(h, prefix) ||
-				subtle.ConstantTimeCompare([]byte(h[len(prefix):]), []byte(s.apiToken)) != 1 {
-				writeError(w, http.StatusUnauthorized, "missing or invalid bearer token")
-				return
-			}
-		}
-		next(w, r)
-	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

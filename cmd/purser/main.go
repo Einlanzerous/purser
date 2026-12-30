@@ -19,6 +19,7 @@
 //	purser person show --email … # one person in full, from local records
 //	purser audit                # report record-vs-upstream drift (read-only)
 //	purser reconcile --email …  # repair the records; never mints a credential
+//	purser token issue NAME --scope read|invite|edge  # mint an API token; also list, revoke
 //	purser migrate              # apply DB migrations and exit
 //	purser version              # print the build version
 //
@@ -82,13 +83,15 @@ func main() {
 		runAudit(args, false)
 	case "reconcile":
 		runAudit(args, true)
+	case "token":
+		runToken(args)
 	case "migrate":
 		runMigrate()
 	case "version":
 		fmt.Println(version.Get().Version)
 	default:
 		fmt.Fprintf(os.Stderr, "purser: unknown command %q\n", cmd)
-		fmt.Fprintln(os.Stderr, "commands: serve, invite, reissue, offboard, provision-service, teardown-service, access, set-access, person, audit, reconcile, migrate, version")
+		fmt.Fprintln(os.Stderr, "commands: serve, invite, reissue, offboard, provision-service, teardown-service, access, set-access, person, audit, reconcile, token, migrate, version")
 		os.Exit(2)
 	}
 }

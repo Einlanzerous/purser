@@ -32,7 +32,7 @@ func testStore(t *testing.T) *Store {
 		t.Fatalf("migrate: %v", err)
 	}
 	if _, err := pool.Exec(ctx,
-		`TRUNCATE provision_task, invite, account, service, person RESTART IDENTITY CASCADE`); err != nil {
+		`TRUNCATE provision_task, invite, account, service, person, api_token RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
 	return New(pool)
@@ -216,7 +216,7 @@ func TestAccountAndTask_Idempotency(t *testing.T) {
 	}
 
 	p, _, _ := st.InsertPersonIfAbsent(ctx, "Ada", "ada@example.com", model.PersonHuman)
-	inv, err := st.CreateInvite(ctx, p.ID, model.DeliverCopyPaste, "member")
+	inv, err := st.CreateInvite(ctx, "cli", p.ID, model.DeliverCopyPaste, "member")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestUpdateTask_PersistsUnavailableStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, _, _ := st.InsertPersonIfAbsent(ctx, "Ada", "ada@example.com", model.PersonHuman)
-	inv, err := st.CreateInvite(ctx, p.ID, model.DeliverCopyPaste, "member")
+	inv, err := st.CreateInvite(ctx, "cli", p.ID, model.DeliverCopyPaste, "member")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +334,7 @@ func TestMigration0004_ReclassifiesOnlyErrPendingFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inv, err := st.CreateInvite(ctx, p.ID, model.DeliverCopyPaste, "member")
+	inv, err := st.CreateInvite(ctx, "cli", p.ID, model.DeliverCopyPaste, "member")
 	if err != nil {
 		t.Fatal(err)
 	}

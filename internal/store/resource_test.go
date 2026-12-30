@@ -50,11 +50,11 @@ func TestUpsertServiceResource_IsIdempotentPerHostnameAndKind(t *testing.T) {
 	st := resourceStore(t)
 	ctx := context.Background()
 
-	first, err := st.UpsertServiceResource(ctx, dnsRow("argosy.zerogravity.industries"))
+	first, err := st.UpsertServiceResource(ctx, "cli", dnsRow("argosy.zerogravity.industries"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := st.UpsertServiceResource(ctx, dnsRow("argosy.zerogravity.industries"))
+	second, err := st.UpsertServiceResource(ctx, "cli", dnsRow("argosy.zerogravity.industries"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,12 +79,12 @@ func TestUpsertServiceResource_HostnameIsCaseInsensitive(t *testing.T) {
 	st := resourceStore(t)
 	ctx := context.Background()
 
-	if _, err := st.UpsertServiceResource(ctx, dnsRow("argosy.zerogravity.industries")); err != nil {
+	if _, err := st.UpsertServiceResource(ctx, "cli", dnsRow("argosy.zerogravity.industries")); err != nil {
 		t.Fatal(err)
 	}
 	mixed := dnsRow("Argosy.ZeroGravity.Industries")
 	mixed.ExternalID = "rec-2"
-	if _, err := st.UpsertServiceResource(ctx, mixed); err != nil {
+	if _, err := st.UpsertServiceResource(ctx, "cli", mixed); err != nil {
 		t.Fatal(err)
 	}
 
@@ -110,7 +110,7 @@ func TestUpsertServiceResource_KindsAreSeparateRows(t *testing.T) {
 	for _, kind := range model.KindOrder {
 		r := dnsRow(host)
 		r.ServiceKey, r.Kind = "interlock", kind
-		if _, err := st.UpsertServiceResource(ctx, r); err != nil {
+		if _, err := st.UpsertServiceResource(ctx, "cli", r); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -139,7 +139,7 @@ func TestMarkServiceResourceRemoved_StampsOnceAndSurvivesReuse(t *testing.T) {
 	st := resourceStore(t)
 	ctx := context.Background()
 
-	row, err := st.UpsertServiceResource(ctx, dnsRow("argosy.zerogravity.industries"))
+	row, err := st.UpsertServiceResource(ctx, "cli", dnsRow("argosy.zerogravity.industries"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestMarkServiceResourceRemoved_StampsOnceAndSurvivesReuse(t *testing.T) {
 		t.Error("a freshly recorded resource is not removed")
 	}
 
-	if err := st.MarkServiceResourceRemoved(ctx, row.ID); err != nil {
+	if err := st.MarkServiceResourceRemoved(ctx, "cli", row.ID); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := st.ServiceResourcesForHostname(ctx, "argosy.zerogravity.industries")
@@ -160,7 +160,7 @@ func TestMarkServiceResourceRemoved_StampsOnceAndSurvivesReuse(t *testing.T) {
 	stamped := *rows[0].RemovedAt
 
 	// Re-running a teardown must not move the date.
-	if err := st.MarkServiceResourceRemoved(ctx, row.ID); err != nil {
+	if err := st.MarkServiceResourceRemoved(ctx, "cli", row.ID); err != nil {
 		t.Fatal(err)
 	}
 	rows, _ = st.ServiceResourcesForHostname(ctx, "argosy.zerogravity.industries")
@@ -169,7 +169,7 @@ func TestMarkServiceResourceRemoved_StampsOnceAndSurvivesReuse(t *testing.T) {
 	}
 
 	// Standing it back up makes it active again and keeps the history.
-	back, err := st.UpsertServiceResource(ctx, dnsRow("argosy.zerogravity.industries"))
+	back, err := st.UpsertServiceResource(ctx, "cli", dnsRow("argosy.zerogravity.industries"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestMarkServiceResourceRemoved_StampsOnceAndSurvivesReuse(t *testing.T) {
 	// Tearing it down again is a second removal: removed_at answers for the
 	// latest one, not the first (PRSR-49 — observed on a probe hostname stood up
 	// and torn down three times, every row still carrying the first date).
-	if err := st.MarkServiceResourceRemoved(ctx, row.ID); err != nil {
+	if err := st.MarkServiceResourceRemoved(ctx, "cli", row.ID); err != nil {
 		t.Fatal(err)
 	}
 	rows, _ = st.ServiceResourcesForHostname(ctx, "argosy.zerogravity.industries")
@@ -197,7 +197,7 @@ func TestMarkServiceResourceRemoved_StampsOnceAndSurvivesReuse(t *testing.T) {
 
 func TestMarkServiceResourceRemoved_UnknownID(t *testing.T) {
 	st := resourceStore(t)
-	if err := st.MarkServiceResourceRemoved(context.Background(), uuid.New()); err == nil {
+	if err := st.MarkServiceResourceRemoved(context.Background(), "cli", uuid.New()); err == nil {
 		t.Error("removing a row that isn't there must not report success")
 	}
 }
@@ -211,12 +211,12 @@ func TestServiceResourcesFor_SpansHostnames(t *testing.T) {
 	for _, host := range []string{"interlock.zerogravity.industries", "interlock-dev.zerogravity.industries"} {
 		r := dnsRow(host)
 		r.ServiceKey = "interlock"
-		if _, err := st.UpsertServiceResource(ctx, r); err != nil {
+		if _, err := st.UpsertServiceResource(ctx, "cli", r); err != nil {
 			t.Fatal(err)
 		}
 	}
 	other := dnsRow("argosy.zerogravity.industries")
-	if _, err := st.UpsertServiceResource(ctx, other); err != nil {
+	if _, err := st.UpsertServiceResource(ctx, "cli", other); err != nil {
 		t.Fatal(err)
 	}
 
@@ -241,7 +241,7 @@ func TestUpsertServiceResource_NeedsNoServiceRow(t *testing.T) {
 	st := resourceStore(t)
 	r := dnsRow("centrifuge.zerogravity.industries")
 	r.ServiceKey = "centrifuge" // no connector, no service row, no seeding
-	if _, err := st.UpsertServiceResource(context.Background(), r); err != nil {
+	if _, err := st.UpsertServiceResource(context.Background(), "cli", r); err != nil {
 		t.Fatalf("recording a resource for a service with no connector failed: %v", err)
 	}
 }
@@ -249,7 +249,7 @@ func TestUpsertServiceResource_NeedsNoServiceRow(t *testing.T) {
 func TestUpsertServiceResource_RequiresHostname(t *testing.T) {
 	st := resourceStore(t)
 	r := dnsRow("")
-	if _, err := st.UpsertServiceResource(context.Background(), r); err == nil {
+	if _, err := st.UpsertServiceResource(context.Background(), "cli", r); err == nil {
 		t.Error("without a hostname there is no conflict target, so every run would insert a new row")
 	}
 }
@@ -287,7 +287,7 @@ func TestTeardownWalk_MarksRowsRemovedOverRealSQL(t *testing.T) {
 	ctx := context.Background()
 	const host = "argosy.zerogravity.industries"
 	for _, k := range model.KindOrder {
-		if _, err := st.UpsertServiceResource(ctx, model.ServiceResource{
+		if _, err := st.UpsertServiceResource(ctx, "cli", model.ServiceResource{
 			ServiceKey: "argosy", Hostname: host, Kind: k, ExternalID: "id-" + string(k),
 		}); err != nil {
 			t.Fatalf("seed %s: %v", k, err)
@@ -299,7 +299,7 @@ func TestTeardownWalk_MarksRowsRemovedOverRealSQL(t *testing.T) {
 		&tearProv{kind: model.ResourceTunnelRoute},
 	))
 
-	res, err := svc.Teardown(ctx, spinup.TeardownRequest{ServiceKey: "argosy", Hostname: host, Apply: true})
+	res, err := svc.Teardown(ctx, spinup.TeardownRequest{ServiceKey: "argosy", Hostname: host, Apply: true, Actor: "cli"})
 	if err != nil {
 		t.Fatalf("teardown: %v", err)
 	}
@@ -325,7 +325,7 @@ func TestTeardownWalk_MarksRowsRemovedOverRealSQL(t *testing.T) {
 
 	// And a re-run reads them back as `gone` rather than as never-recorded,
 	// which is the distinction the two statuses exist for.
-	again, err := svc.Teardown(ctx, spinup.TeardownRequest{ServiceKey: "argosy", Hostname: host, Apply: true})
+	again, err := svc.Teardown(ctx, spinup.TeardownRequest{ServiceKey: "argosy", Hostname: host, Apply: true, Actor: "cli"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,14 +343,14 @@ func TestTeardownWalk_AFailedRemovalLeavesTheRowActive(t *testing.T) {
 	st := resourceStore(t)
 	ctx := context.Background()
 	const host = "argosy.zerogravity.industries"
-	if _, err := st.UpsertServiceResource(ctx, dnsRow(host)); err != nil {
+	if _, err := st.UpsertServiceResource(ctx, "cli", dnsRow(host)); err != nil {
 		t.Fatal(err)
 	}
 	svc := newSpinup(st, spinup.NewRegistry(
 		&tearProv{kind: model.ResourceDNSRecord, err: errors.New("cloudflare: 500")},
 	))
 
-	res, err := svc.Teardown(ctx, spinup.TeardownRequest{ServiceKey: "argosy", Hostname: host, Apply: true})
+	res, err := svc.Teardown(ctx, spinup.TeardownRequest{ServiceKey: "argosy", Hostname: host, Apply: true, Actor: "cli"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +377,7 @@ func TestPrune_MarksOnlyTheOrphanRemoved(t *testing.T) {
 	ctx := context.Background()
 	const host = "argosy.zerogravity.industries"
 	for _, k := range model.KindOrder {
-		if _, err := st.UpsertServiceResource(ctx, model.ServiceResource{
+		if _, err := st.UpsertServiceResource(ctx, "cli", model.ServiceResource{
 			ServiceKey: "argosy", Hostname: host, Kind: k, ExternalID: "id-" + string(k),
 		}); err != nil {
 			t.Fatalf("seed %s: %v", k, err)
@@ -398,7 +398,7 @@ func TestPrune_MarksOnlyTheOrphanRemoved(t *testing.T) {
 		&presentProv{tearProv: tearProv{kind: model.ResourceDNSRecord}, externalID: "id-dns_record"},
 	))
 
-	res, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true, Prune: true})
+	res, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true, Actor: "cli", Prune: true})
 	if err != nil {
 		t.Fatalf("ensure: %v", err)
 	}

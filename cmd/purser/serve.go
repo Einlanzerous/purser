@@ -22,9 +22,18 @@ func runServe() {
 	}
 	defer a.cleanup()
 
+	auth := api.Auth{Tokens: a.store, LegacyToken: a.cfg.APIToken, AllowNoToken: a.cfg.AllowNoToken}
+	report, err := auth.Startup(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, line := range report {
+		log.Print(line)
+	}
+
 	srv := &http.Server{
 		Addr:              a.cfg.Addr,
-		Handler:           api.New(a.svc, a.spin, a.store, a.cfg.APIToken).Handler(),
+		Handler:           api.New(a.svc, a.spin, a.store, auth).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

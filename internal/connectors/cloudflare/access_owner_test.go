@@ -96,7 +96,7 @@ func specFor(access spinup.AccessShape) spinup.ServiceSpec {
 
 func (e ownerEdge) ensure(access spinup.AccessShape, prune bool) *spinup.Result {
 	e.t.Helper()
-	res, err := e.svc.Ensure(context.Background(), spinup.Request{Spec: specFor(access), Apply: true, Prune: prune})
+	res, err := e.svc.Ensure(context.Background(), spinup.Request{Spec: specFor(access), Apply: true, Actor: "cli", Prune: prune})
 	if err != nil {
 		e.t.Fatalf("ensure: %v", err)
 	}

@@ -347,7 +347,7 @@ func TestRunThreadsTheLauncherIntoTheBlock(t *testing.T) {
 	reg := connector.NewRegistry(cf)
 	svc := New(seededStore(t, st, reg), reg, nil, WithLauncher(testLauncher))
 
-	res, err := svc.Run(context.Background(), Request{
+	res, err := svc.Run(context.Background(), Request{Actor: "cli",
 		Name: "Ada Lovelace", Email: "ada@example.com",
 		Services: []string{AccessServiceKey}, Delivery: model.DeliverCopyPaste,
 	})
@@ -369,7 +369,7 @@ func TestRunWithoutLauncherOption(t *testing.T) {
 	reg := connector.NewRegistry(cf)
 	svc := New(seededStore(t, st, reg), reg, nil)
 
-	res, err := svc.Run(context.Background(), Request{
+	res, err := svc.Run(context.Background(), Request{Actor: "cli",
 		Name: "Ada Lovelace", Email: "ada@example.com",
 		Services: []string{AccessServiceKey}, Delivery: model.DeliverCopyPaste,
 	})

@@ -36,7 +36,7 @@ func (p *teardownProv) Teardown(context.Context, spinup.Target, model.ServiceRes
 // would have left them.
 func seedRows(st *memStore, service, host string) {
 	for _, k := range model.KindOrder {
-		_, _ = st.UpsertServiceResource(context.Background(), model.ServiceResource{
+		_, _ = st.UpsertServiceResource(context.Background(), "cli", model.ServiceResource{
 			ServiceKey: service, Hostname: host, Kind: k, ExternalID: "id-" + string(k),
 		})
 	}
@@ -53,7 +53,7 @@ func teardownServer(t *testing.T, provs ...spinup.ServiceProvisioner) (*httptest
 		}
 	}
 	svc := newSpinup(st, spinup.NewRegistry(provs...))
-	srv := httptest.NewServer(New(nil, svc, nil, "").Handler())
+	srv := httptest.NewServer(New(nil, svc, nil, openAuth()).Handler())
 	t.Cleanup(srv.Close)
 	return srv, st
 }
@@ -231,7 +231,7 @@ func TestTeardown_NeedsAttentionSeparatesUnconfiguredFromAlreadyClear(t *testing
 		spinup.NewUnavailable(model.ResourceAccessApp, "Access application", "set PURSER_CF_API_TOKEN"),
 		spinup.NewUnavailable(model.ResourceTunnelRoute, "ingress route", "set PURSER_CF_API_TOKEN"),
 	))
-	srv := httptest.NewServer(New(nil, svc, nil, "").Handler())
+	srv := httptest.NewServer(New(nil, svc, nil, openAuth()).Handler())
 	defer srv.Close()
 
 	code, body := postTeardown(t, srv, map[string]any{
@@ -250,7 +250,7 @@ func TestTeardown_NeedsAttentionSeparatesUnconfiguredFromAlreadyClear(t *testing
 }
 
 func TestTeardown_NoOrchestratorIs503(t *testing.T) {
-	srv := httptest.NewServer(New(nil, nil, nil, "").Handler())
+	srv := httptest.NewServer(New(nil, nil, nil, openAuth()).Handler())
 	defer srv.Close()
 	code, _ := postTeardown(t, srv, map[string]any{"service": "argosy", "hostname": "argosy.example.com"})
 	if code != http.StatusServiceUnavailable {

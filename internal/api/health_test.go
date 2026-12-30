@@ -87,12 +87,12 @@ func TestHandleHealthUnstampedBuild(t *testing.T) {
 	}
 }
 
-// /healthz must stay unauthenticated. It is registered outside `s.auth`, and
+// /healthz must stay unauthenticated. It is registered outside `s.v1`, and
 // the reconciler, the compose HEALTHCHECK and uptime-kuma all reach it with no
 // credentials — a token requirement here reads as `unreachable` on the matrix
 // for a service that is running perfectly well.
 func TestHealthzIsUnauthenticated(t *testing.T) {
-	s := &Server{apiToken: "a-token-that-is-set"}
+	s := New(nil, nil, nil, Auth{LegacyToken: "set"})
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 

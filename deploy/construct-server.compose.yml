@@ -23,7 +23,13 @@
     environment:
       - PURSER_ADDR=:4006
       - PURSER_DATABASE_URL=postgres://purser_user:${PURSER_DB_PASSWORD}@postgres:5432/purser?sslmode=disable
-      - PURSER_API_TOKEN=${PURSER_API_TOKEN}
+      # The API's tokens are named, scoped (read | invite | edge) and kept in the
+      # database (`purser token issue`). PURSER_API_TOKEN is the old single one,
+      # accepted for every scope while set.
+      - PURSER_API_TOKEN=${PURSER_API_TOKEN:-}
+      # `true` serves /v1 unchecked while the old token is blank and no token was
+      # ever issued. Unset, with nothing to authenticate with, Purser does not start.
+      - PURSER_ALLOW_NO_TOKEN=${PURSER_ALLOW_NO_TOKEN:-}
       # Switchyard connector (create user + mint token)
       - PURSER_SWITCHYARD_BASE_URL=http://switchyard:4002
       - PURSER_SWITCHYARD_TOKEN=${PURSER_SWITCHYARD_TOKEN}

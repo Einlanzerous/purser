@@ -232,7 +232,7 @@ func TestPersonDetail_ShowsEveryAccountAndTheInviteHistory(t *testing.T) {
 	p := addPerson(t, st, "Ada", "ada@example.com", model.PersonHuman)
 	addAccount(t, st, p, "switchyard", model.AccountStale)
 
-	if _, err := svc.Run(context.Background(), Request{
+	if _, err := svc.Run(context.Background(), Request{Actor: "cli",
 		Name: "Ada", Email: "ada@example.com", Services: []string{"switchyard"},
 		Role: "member", Delivery: model.DeliverCopyPaste,
 	}); err != nil {
@@ -269,7 +269,7 @@ func TestPersonDetail_InviteHistoryIsNewestFirst(t *testing.T) {
 
 	var ids []uuid.UUID
 	for range 3 {
-		res, err := svc.Run(context.Background(), Request{
+		res, err := svc.Run(context.Background(), Request{Actor: "cli",
 			Name: "Ada", Email: "ada@example.com", Services: []string{"switchyard"},
 			Delivery: model.DeliverCopyPaste,
 		})

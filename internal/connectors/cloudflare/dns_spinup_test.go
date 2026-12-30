@@ -46,7 +46,7 @@ func (s *memStore) ServiceResourcesForHostname(_ context.Context, hostname strin
 	return out, nil
 }
 
-func (s *memStore) UpsertServiceResource(_ context.Context, r model.ServiceResource) (model.ServiceResource, error) {
+func (s *memStore) UpsertServiceResource(_ context.Context, _ string, r model.ServiceResource) (model.ServiceResource, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r.ID, r.Status = uuid.New(), model.ResourceActive
@@ -54,7 +54,7 @@ func (s *memStore) UpsertServiceResource(_ context.Context, r model.ServiceResou
 	return r, nil
 }
 
-func (s *memStore) MarkServiceResourceRemoved(_ context.Context, id uuid.UUID) error {
+func (s *memStore) MarkServiceResourceRemoved(_ context.Context, _ string, id uuid.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k, r := range s.rows {
@@ -107,7 +107,7 @@ func TestSpinup_AlreadyLiveRecordIsAdopted(t *testing.T) {
 		t.Errorf("a dry run must not write: %v", z.callLog())
 	}
 
-	applied, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true})
+	applied, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true, Actor: "cli"})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -150,7 +150,7 @@ func TestSpinup_NewHostnamePreviewsThenCreates(t *testing.T) {
 		t.Fatalf("the preview wrote to the zone: %v", z.callLog())
 	}
 
-	applied, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true})
+	applied, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true, Actor: "cli"})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -166,7 +166,7 @@ func TestSpinup_NewHostnamePreviewsThenCreates(t *testing.T) {
 	}
 
 	// And the third run is a no-op: upstream matches and the row agrees.
-	again, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true})
+	again, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true, Actor: "cli"})
 	if err != nil {
 		t.Fatalf("re-apply: %v", err)
 	}
@@ -195,7 +195,7 @@ func TestSpinup_AmbiguousNameIsRefusedAndNotActedOn(t *testing.T) {
 	)
 	svc, st := spinupFor(t, z)
 
-	res, err := svc.Ensure(context.Background(), spinup.Request{Spec: directTarget("100.64.0.7").Spec, Apply: true})
+	res, err := svc.Ensure(context.Background(), spinup.Request{Spec: directTarget("100.64.0.7").Spec, Apply: true, Actor: "cli"})
 	if err != nil {
 		t.Fatalf("a step that cannot be read is a finding, not a failed run: %v", err)
 	}
@@ -220,7 +220,7 @@ func TestSpinup_TunnelledDNSIsBlockedByItsPrerequisites(t *testing.T) {
 	svc := newSpinup(st, spinup.NewRegistry(dnsFor(t, z)),
 		spinup.WithTunnels(spinup.TunnelSet{spinup.TunnelProd: testTunnelID}))
 
-	res, err := svc.Ensure(context.Background(), spinup.Request{Spec: tunnelledTarget().Spec, Apply: true})
+	res, err := svc.Ensure(context.Background(), spinup.Request{Spec: tunnelledTarget().Spec, Apply: true, Actor: "cli"})
 	if err != nil {
 		t.Fatalf("Ensure: %v", err)
 	}
@@ -257,7 +257,7 @@ func TestSpinup_AFullPageIsUnknownNotRefused(t *testing.T) {
 	svc := newSpinup(st, spinup.NewRegistry(
 		newDNSWithBase(t, srv.URL, DNSConfig{APIToken: "cf_token", ZoneID: testZoneID}),
 	))
-	res, err := svc.Ensure(context.Background(), spinup.Request{Spec: directTarget("100.64.0.7").Spec, Apply: true})
+	res, err := svc.Ensure(context.Background(), spinup.Request{Spec: directTarget("100.64.0.7").Spec, Apply: true, Actor: "cli"})
 	if err != nil {
 		t.Fatalf("a step that cannot be read is a finding, not a failed run: %v", err)
 	}
@@ -284,7 +284,7 @@ func TestSpinup_OutOfZoneHostnameIsRefusedNotCreated(t *testing.T) {
 	spec := directTarget("100.64.0.7").Spec
 	spec.Hostname = "argosy.example.org"
 
-	res, err := svc.Ensure(context.Background(), spinup.Request{Spec: spec, Apply: true})
+	res, err := svc.Ensure(context.Background(), spinup.Request{Spec: spec, Apply: true, Actor: "cli"})
 	if err != nil {
 		t.Fatalf("a step that will not be acted on is a finding, not a failed run: %v", err)
 	}

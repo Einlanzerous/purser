@@ -115,14 +115,17 @@ func (s *Store) ServiceByKey(ctx context.Context, key string) (model.Service, er
 	return svc, nil
 }
 
-// CreateInvite records a new provisioning run.
-func (s *Store) CreateInvite(ctx context.Context, personID uuid.UUID, delivery model.DeliveryMethod, role string) (model.Invite, error) {
+// CreateInvite records a new provisioning run, made by actor.
+func (s *Store) CreateInvite(ctx context.Context, actor string, personID uuid.UUID, delivery model.DeliveryMethod, role string) (model.Invite, error) {
+	if actor == "" {
+		return model.Invite{}, errors.New("store: create invite: actor is required")
+	}
 	var inv model.Invite
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO invite (person_id, delivery, role) VALUES ($1, $2, $3)
-		RETURNING id, person_id, delivery, role, delivered_at, created_at`,
-		personID, string(delivery), role).
-		Scan(&inv.ID, &inv.PersonID, &inv.Delivery, &inv.Role, &inv.DeliveredAt, &inv.CreatedAt)
+		INSERT INTO invite (person_id, delivery, role, created_by) VALUES ($1, $2, $3, $4)
+		RETURNING id, person_id, delivery, role, delivered_at, created_at, created_by`,
+		personID, string(delivery), role, actor).
+		Scan(&inv.ID, &inv.PersonID, &inv.Delivery, &inv.Role, &inv.DeliveredAt, &inv.CreatedAt, &inv.CreatedBy)
 	if err != nil {
 		return model.Invite{}, fmt.Errorf("store: create invite: %w", err)
 	}
@@ -307,8 +310,9 @@ func (s *Store) UpdateTask(ctx context.Context, t model.ProvisionTask) error {
 func (s *Store) InviteWithTasks(ctx context.Context, inviteID uuid.UUID) (model.Invite, []model.ProvisionTask, error) {
 	var inv model.Invite
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, person_id, delivery, role, delivered_at, created_at FROM invite WHERE id = $1`, inviteID).
-		Scan(&inv.ID, &inv.PersonID, &inv.Delivery, &inv.Role, &inv.DeliveredAt, &inv.CreatedAt)
+		SELECT id, person_id, delivery, role, delivered_at, created_at, COALESCE(created_by, '')
+		FROM invite WHERE id = $1`, inviteID).
+		Scan(&inv.ID, &inv.PersonID, &inv.Delivery, &inv.Role, &inv.DeliveredAt, &inv.CreatedAt, &inv.CreatedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return model.Invite{}, nil, ErrNotFound
 	}

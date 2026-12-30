@@ -167,7 +167,7 @@ func TestListServicesAndInvitesFor(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.CreateInvite(ctx, other.ID, model.DeliverEmail, "admin"); err != nil {
+	if _, err := st.CreateInvite(ctx, "cli", other.ID, model.DeliverEmail, "admin"); err != nil {
 		t.Fatal(err)
 	}
 

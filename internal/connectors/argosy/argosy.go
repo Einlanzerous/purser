@@ -120,6 +120,9 @@ func (c *Connector) Provision(ctx context.Context, in connector.Input) (connecto
 			Instructions: signIn,
 		}, nil
 	case http.StatusConflict:
+		if in.NewOnly {
+			return connector.Result{}, fmt.Errorf("argosy: %w", connector.ErrAccountExists)
+		}
 		// Already provisioned — accounts.email is UNIQUE upstream. Reconcile to
 		// success with no new secret, so a failed-only retry doesn't mint a
 		// second password for someone who already has one.

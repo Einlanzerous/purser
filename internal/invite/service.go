@@ -31,7 +31,7 @@ type Store interface {
 	RenamePerson(ctx context.Context, email, name string) (model.Person, string, error)
 	PersonByEmail(ctx context.Context, email string) (model.Person, error)
 	ServiceByKey(ctx context.Context, key string) (model.Service, error)
-	CreateInvite(ctx context.Context, personID uuid.UUID, delivery model.DeliveryMethod, role string) (model.Invite, error)
+	CreateInvite(ctx context.Context, actor string, personID uuid.UUID, delivery model.DeliveryMethod, role string) (model.Invite, error)
 	MarkInviteDelivered(ctx context.Context, inviteID uuid.UUID) error
 	AccountFor(ctx context.Context, personID, serviceID uuid.UUID) (model.Account, error)
 	UpsertAccount(ctx context.Context, a model.Account) (model.Account, error)
@@ -97,6 +97,14 @@ type Request struct {
 	InstanceRole string                   // "" | "member" | "owner"
 	Scopes       []string                 // explicit token scopes
 	Projects     []connector.ProjectGrant // project memberships to assign
+
+	// Actor is who is asking, recorded on the invite: an API token's name or a
+	// model.Actor constant. Required (SERV-551).
+	Actor string
+	// NewOnly refuses a person already recorded, and tells every connector to
+	// refuse an account that already exists upstream. The HTTP API sets it; the
+	// CLI does not (SERV-551).
+	NewOnly bool
 }
 
 // ServiceOutcome is the per-service result surfaced to the caller and rendered
@@ -277,8 +285,17 @@ func (s *Service) Run(ctx context.Context, req Request) (*Result, error) {
 		return nil, err
 	}
 	req, appliedBundle, email := c.req, c.bundle, c.email
+	if req.Actor == "" {
+		return nil, errors.New("invite: a run needs an actor")
+	}
 
-	person, conflict, err := s.resolvePerson(ctx, strings.TrimSpace(req.Name), email)
+	var person model.Person
+	var conflict *NameConflict
+	if req.NewOnly {
+		person, err = s.newPerson(ctx, strings.TrimSpace(req.Name), email)
+	} else {
+		person, conflict, err = s.resolvePerson(ctx, strings.TrimSpace(req.Name), email)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +316,7 @@ func (s *Service) Run(ctx context.Context, req Request) (*Result, error) {
 			ErrNameConflictOnEmail, conflict.Email, conflict.Stored, conflict.Requested, conflict.Email, conflict.Requested)
 	}
 
-	inv, err := s.store.CreateInvite(ctx, person.ID, req.Delivery, req.Role)
+	inv, err := s.store.CreateInvite(ctx, req.Actor, person.ID, req.Delivery, req.Role)
 	if err != nil {
 		return nil, err
 	}
@@ -335,6 +352,22 @@ func (s *Service) Run(ctx context.Context, req Request) (*Result, error) {
 	}
 
 	return res, nil
+}
+
+// ErrPersonExists reports that a NewOnly invite named an address already on
+// record. Nothing has been written and nothing upstream was called.
+var ErrPersonExists = errors.New("invite: that email is already recorded; an API invite only onboards new people — use `purser invite` to add to or retry this one")
+
+// newPerson records a person who must not be on record yet.
+func (s *Service) newPerson(ctx context.Context, name, email string) (model.Person, error) {
+	person, created, err := s.store.InsertPersonIfAbsent(ctx, name, email, model.PersonHuman)
+	if err != nil {
+		return model.Person{}, err
+	}
+	if !created {
+		return model.Person{}, ErrPersonExists
+	}
+	return person, nil
 }
 
 // resolvePerson finds or creates the person this invite is for, without ever
@@ -468,6 +501,7 @@ func (s *Service) provisionOne(ctx context.Context, inv model.Invite, person mod
 		// Idempotency-Key actually dedupes across CLI re-runs (each run mints a
 		// fresh invite id).
 		InviteRef: fmt.Sprintf("purser-%s-%s", person.ID, conn.Key()),
+		NewOnly:   req.NewOnly,
 	})
 	if provErr != nil {
 		// ErrPending is its own status, not a flag on failure: the connector

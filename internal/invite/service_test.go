@@ -100,7 +100,7 @@ func TestRun_HappyPath_RendersCredentialBlock(t *testing.T) {
 	reg := connector.NewRegistry(sw, cf)
 	svc := New(seededStore(t, st, reg), reg, nil)
 
-	res, err := svc.Run(context.Background(), Request{
+	res, err := svc.Run(context.Background(), Request{Actor: "cli",
 		Name: "Ada Lovelace", Email: "Ada@Example.com",
 		Services: []string{"switchyard", "cloudflare"}, Delivery: model.DeliverCopyPaste,
 	})
@@ -144,7 +144,7 @@ func TestRun_FailedOnlyRetry_IsIdempotent(t *testing.T) {
 	reg := connector.NewRegistry(sw, cf)
 	svc := New(seededStore(t, st, reg), reg, nil)
 
-	req := Request{Name: "Ada", Email: "ada@example.com",
+	req := Request{Actor: "cli", Name: "Ada", Email: "ada@example.com",
 		Services: []string{"switchyard", "cloudflare"}, Delivery: model.DeliverCopyPaste}
 
 	// Run 1: switchyard succeeds, cloudflare fails.
@@ -194,7 +194,7 @@ func TestRun_UnavailableConnector_IsNotAFailure(t *testing.T) {
 	reg := connector.NewRegistry(pending)
 	svc := New(seededStore(t, st, reg), reg, nil)
 
-	res, err := svc.Run(context.Background(), Request{
+	res, err := svc.Run(context.Background(), Request{Actor: "cli",
 		Name: "Ada", Email: "ada@example.com", Services: []string{"unconfigured"},
 		Delivery: model.DeliverCopyPaste,
 	})
@@ -223,7 +223,7 @@ func TestRun_BrokenConnector_IsAFailure(t *testing.T) {
 	reg := connector.NewRegistry(sw)
 	svc := New(seededStore(t, st, reg), reg, nil)
 
-	res, err := svc.Run(context.Background(), Request{
+	res, err := svc.Run(context.Background(), Request{Actor: "cli",
 		Name: "Ada", Email: "ada@example.com", Services: []string{"switchyard"},
 		Delivery: model.DeliverCopyPaste,
 	})
@@ -248,7 +248,7 @@ func TestRun_UnavailableConnector_IsRetriedOnRerun(t *testing.T) {
 	reg := connector.NewRegistry(conn)
 	svc := New(seededStore(t, st, reg), reg, nil)
 
-	req := Request{
+	req := Request{Actor: "cli",
 		Name: "Ada", Email: "ada@example.com", Services: []string{"lyceum"},
 		Delivery: model.DeliverCopyPaste,
 	}
@@ -311,7 +311,7 @@ func TestRun_EmailDelivery_OmitsTheOperatorNote(t *testing.T) {
 	mail := &fakeEmailer{}
 	svc := New(seededStore(t, st, reg), reg, mail)
 
-	res, err := svc.Run(context.Background(), Request{
+	res, err := svc.Run(context.Background(), Request{Actor: "cli",
 		Name: "Ada Lovelace", Email: "ada@example.com",
 		Services: []string{"switchyard", "lyceum"}, Delivery: model.DeliverEmail,
 	})
@@ -359,7 +359,7 @@ func TestRun_EmailDelivery_SendsNothingWhenEveryServiceFailed(t *testing.T) {
 	mail := &fakeEmailer{}
 	svc := New(seededStore(t, st, reg), reg, mail)
 
-	res, err := svc.Run(context.Background(), Request{
+	res, err := svc.Run(context.Background(), Request{Actor: "cli",
 		Name: "Ada Lovelace", Email: "ada@example.com",
 		Services: []string{"switchyard", "lyceum"}, Delivery: model.DeliverEmail,
 	})
@@ -394,7 +394,7 @@ func TestRun_EmailDelivery_SendsWhenSomethingSucceeded(t *testing.T) {
 	mail := &fakeEmailer{}
 	svc := New(seededStore(t, st, reg), reg, mail)
 
-	res, err := svc.Run(context.Background(), Request{
+	res, err := svc.Run(context.Background(), Request{Actor: "cli",
 		Name: "Ada Lovelace", Email: "ada@example.com",
 		Services: []string{"switchyard", "lyceum"}, Delivery: model.DeliverEmail,
 	})
@@ -423,7 +423,7 @@ func TestRun_DoesNotRenameAnExistingPerson(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 
-	res, err := svc.Run(ctx, Request{
+	res, err := svc.Run(ctx, Request{Actor: "cli",
 		Name: "Ada Lovelacce", Email: "ada@example.com", // typo
 		Services: []string{"switchyard"}, Delivery: model.DeliverCopyPaste,
 	})
@@ -478,7 +478,7 @@ func TestRun_EmailDelivery_RefusesOnNameConflict(t *testing.T) {
 	}
 
 	// Operator meant bob@example.com and hit Ada's address instead.
-	_, err := svc.Run(ctx, Request{
+	_, err := svc.Run(ctx, Request{Actor: "cli",
 		Name: "Bob Smith", Email: "ada@example.com",
 		Services: []string{"switchyard"}, Delivery: model.DeliverEmail,
 	})
@@ -511,7 +511,7 @@ func TestRun_CopyPaste_WarnsRatherThanRefusing(t *testing.T) {
 	if _, err := svc.AddPerson(ctx, AddPersonRequest{Name: "Ada Lovelace", Email: "ada@example.com"}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	res, err := svc.Run(ctx, Request{
+	res, err := svc.Run(ctx, Request{Actor: "cli",
 		Name: "Bob Smith", Email: "ada@example.com",
 		Services: []string{"switchyard"}, Delivery: model.DeliverCopyPaste,
 	})
@@ -537,7 +537,7 @@ func TestRun_InvisibleNameDifferenceIsNotAConflict(t *testing.T) {
 	if _, err := svc.AddPerson(ctx, AddPersonRequest{Name: "Ada  Lovelace", Email: "ada@example.com"}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	res, err := svc.Run(ctx, Request{
+	res, err := svc.Run(ctx, Request{Actor: "cli",
 		Name: "Ada Lovelace", Email: "ada@example.com",
 		Services: []string{"switchyard"}, Delivery: model.DeliverEmail,
 	})
@@ -550,7 +550,7 @@ func TestRun_InvisibleNameDifferenceIsNotAConflict(t *testing.T) {
 
 	// Case is a *visible* difference, so it still reports — an operator can read
 	// it and decide whether to fix the capitalization.
-	res2, err := svc.Run(ctx, Request{
+	res2, err := svc.Run(ctx, Request{Actor: "cli",
 		Name: "ada lovelace", Email: "ada@example.com",
 		Services: []string{"switchyard"}, Delivery: model.DeliverCopyPaste,
 	})
@@ -568,7 +568,7 @@ func TestValidate_RejectsMalformedEmail(t *testing.T) {
 	reg := connector.NewRegistry(&fakeConn{key: "switchyard", display: "Switchyard"})
 	svc := New(newFakeStore(), reg, nil)
 
-	err := svc.Validate(Request{
+	err := svc.Validate(Request{Actor: "cli",
 		Name: "Ada", Email: "Ada <ada@example.com>", Services: []string{"switchyard"},
 	})
 	if err == nil {
@@ -588,7 +588,7 @@ func TestRun_MatchingNameReportsNoConflict(t *testing.T) {
 	if _, err := svc.AddPerson(ctx, AddPersonRequest{Name: "Ada Lovelace", Email: "ada@example.com"}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	res, err := svc.Run(ctx, Request{
+	res, err := svc.Run(ctx, Request{Actor: "cli",
 		Name: "Ada Lovelace", Email: "ada@example.com",
 		Services: []string{"switchyard"}, Delivery: model.DeliverCopyPaste,
 	})
@@ -608,7 +608,7 @@ func TestRun_NewEmailRecordsTheGivenName(t *testing.T) {
 	reg := connector.NewRegistry(sw)
 	svc := New(seededStore(t, st, reg), reg, nil)
 
-	res, err := svc.Run(context.Background(), Request{
+	res, err := svc.Run(context.Background(), Request{Actor: "cli",
 		Name: "Grace Hopper", Email: "Grace@Example.com",
 		Services: []string{"switchyard"}, Delivery: model.DeliverCopyPaste,
 	})
@@ -642,7 +642,7 @@ func TestRun_WithoutEmail_IsRefusedBeforeAnythingHappens(t *testing.T) {
 	reg := connector.NewRegistry(sw)
 	svc := New(seededStore(t, st, reg), reg, nil)
 
-	_, err := svc.Run(context.Background(), Request{
+	_, err := svc.Run(context.Background(), Request{Actor: "cli",
 		Name: "Anon", Services: []string{"switchyard"}, Delivery: model.DeliverCopyPaste,
 	})
 	if err == nil {
@@ -667,7 +667,7 @@ func TestRun_UnknownDeliveryMethod_IsRefusedBeforeAnythingHappens(t *testing.T) 
 	reg := connector.NewRegistry(sw)
 	svc := New(seededStore(t, st, reg), reg, nil)
 
-	_, err := svc.Run(context.Background(), Request{
+	_, err := svc.Run(context.Background(), Request{Actor: "cli",
 		Name: "Ada", Email: "ada@example.com",
 		Services: []string{"switchyard"}, Delivery: "copy-paste", // not "copypaste"
 	})
@@ -694,18 +694,18 @@ func TestValidate_Errors(t *testing.T) {
 		req  Request
 	}{
 		{"no name", Request{Email: "ada@example.com", Services: []string{"switchyard"}}},
-		{"no services", Request{Name: "Ada", Email: "ada@example.com"}},
-		{"unknown service", Request{Name: "Ada", Email: "ada@example.com", Services: []string{"nope"}}},
+		{"no services", Request{Actor: "cli", Name: "Ada", Email: "ada@example.com"}},
+		{"unknown service", Request{Actor: "cli", Name: "Ada", Email: "ada@example.com", Services: []string{"nope"}}},
 		// Required on every delivery method as of PRSR-23, so this is the
 		// copy-paste case — the one that used to be allowed.
-		{"no email", Request{Name: "Ada", Services: []string{"switchyard"}, Delivery: model.DeliverCopyPaste}},
+		{"no email", Request{Actor: "cli", Name: "Ada", Services: []string{"switchyard"}, Delivery: model.DeliverCopyPaste}},
 		// svc below is built with a nil emailer, so this is the SMTP branch.
-		{"email delivery with no SMTP", Request{Name: "Ada", Email: "ada@example.com",
+		{"email delivery with no SMTP", Request{Actor: "cli", Name: "Ada", Email: "ada@example.com",
 			Services: []string{"switchyard"}, Delivery: model.DeliverEmail}},
 		// `invite.delivery` is CHECK-constrained, so a typo that reached the store
 		// would fail as a raw Postgres error — after a person row had been written
 		// for it.
-		{"unknown delivery method", Request{Name: "Ada", Email: "ada@example.com",
+		{"unknown delivery method", Request{Actor: "cli", Name: "Ada", Email: "ada@example.com",
 			Services: []string{"switchyard"}, Delivery: "copy-paste"}},
 	}
 	for _, tc := range cases {
@@ -803,7 +803,7 @@ func (s *fakeStore) ServiceByKey(_ context.Context, key string) (model.Service, 
 	return svc, nil
 }
 
-func (s *fakeStore) CreateInvite(_ context.Context, personID uuid.UUID, d model.DeliveryMethod, role string) (model.Invite, error) {
+func (s *fakeStore) CreateInvite(_ context.Context, _ string, personID uuid.UUID, d model.DeliveryMethod, role string) (model.Invite, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Timestamps step by a second per invite rather than reading the clock, so

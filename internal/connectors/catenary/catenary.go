@@ -147,6 +147,18 @@ func (c *Connector) Provision(ctx context.Context, in connector.Input) (connecto
 		return connector.Result{}, errors.New("catenary: an email is required to create an account")
 	}
 
+	// ensureAccount would hand back a token for an existing account, and
+	// reactivate a deactivated one, so a NewOnly call looks first.
+	if in.NewOnly {
+		a, err := c.lookup(ctx, email)
+		if err != nil {
+			return connector.Result{}, err
+		}
+		if a != nil {
+			return connector.Result{}, fmt.Errorf("catenary: %w", connector.ErrAccountExists)
+		}
+	}
+
 	status, raw, err := c.do(ctx, http.MethodPost, "/accounts", ensureRequest{
 		Email:       email,
 		DisplayName: strings.TrimSpace(in.PersonName),
@@ -160,6 +172,11 @@ func (c *Connector) Provision(ctx context.Context, in connector.Input) (connecto
 		var er ensureResponse
 		if err := json.Unmarshal(raw, &er); err != nil {
 			return connector.Result{}, fmt.Errorf("catenary: decode ensureAccount response: %w", err)
+		}
+		// The account appeared between the lookup and this call. Its token
+		// is discarded.
+		if in.NewOnly && er.Outcome != "created" {
+			return connector.Result{}, fmt.Errorf("catenary: %w", connector.ErrAccountExists)
 		}
 		return result(er), nil
 	default:

@@ -15,7 +15,10 @@ import (
 type Config struct {
 	Addr        string // HTTP listen address (PURSER_ADDR)
 	DatabaseURL string // Postgres DSN (PURSER_DATABASE_URL | DATABASE_URL)
-	APIToken    string // bearer token protecting the HTTP API (PURSER_API_TOKEN)
+	APIToken    string // the old single API token (PURSER_API_TOKEN); blank is unset
+	// AllowNoToken is PURSER_ALLOW_NO_TOKEN, on only when it is exactly
+	// "true": /v1 may be served with no check while no token was ever issued.
+	AllowNoToken bool
 	// OwnerOnlyHosts is PURSER_OWNER_ONLY_HOSTS as written: hostnames Purser
 	// will only ever keep owner-only, comma-separated. Raw and undefaulted on
 	// purpose. spinup.ParseLockList reads it, and an unset, blank or malformed
@@ -313,9 +316,10 @@ func (c SMTPConfig) Configured() bool { return c.Host != "" && c.From != "" }
 // Load reads configuration from the environment, applying defaults.
 func Load() Config {
 	return Config{
-		Addr:        envOr("PURSER_ADDR", ":4006"),
-		DatabaseURL: firstEnv([]string{"PURSER_DATABASE_URL", "DATABASE_URL"}, defaultDatabaseURL),
-		APIToken:    os.Getenv("PURSER_API_TOKEN"),
+		Addr:         envOr("PURSER_ADDR", ":4006"),
+		DatabaseURL:  firstEnv([]string{"PURSER_DATABASE_URL", "DATABASE_URL"}, defaultDatabaseURL),
+		APIToken:     blankAsUnset(os.Getenv("PURSER_API_TOKEN")),
+		AllowNoToken: os.Getenv("PURSER_ALLOW_NO_TOKEN") == "true",
 
 		OwnerOnlyHosts: os.Getenv("PURSER_OWNER_ONLY_HOSTS"),
 		Switchyard: SwitchyardConfig{
@@ -372,6 +376,15 @@ func Load() Config {
 // defaultDatabaseURL points at the purser database on the shared construct-server
 // Postgres. The password is supplied out of band via DATABASE_URL / PGPASSWORD.
 const defaultDatabaseURL = "postgres://purser_user@localhost:5432/purser?sslmode=disable"
+
+// blankAsUnset reads an all-whitespace value as not set. Any other value is
+// returned untouched.
+func blankAsUnset(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return ""
+	}
+	return v
+}
 
 func firstEnv(keys []string, def string) string {
 	for _, k := range keys {

@@ -161,6 +161,9 @@ type TeardownRequest struct {
 	// Apply turns the plan into deletions. False is a pure dry run, and unlike
 	// Ensure's it makes no upstream call whatsoever.
 	Apply bool
+	// Actor is who is asking, recorded on every row the run marks removed.
+	// Required with Apply (SERV-551).
+	Actor string
 }
 
 // Validate reports whether the request names something that can be looked up,
@@ -336,6 +339,9 @@ func teardownDependsOn(kind model.ResourceKind) []model.ResourceKind {
 // hostname being recorded to another service. Everything a provisioner did or
 // failed to do is a finding.
 func (s *Service) Teardown(ctx context.Context, req TeardownRequest) (*TeardownResult, error) {
+	if req.Apply && req.Actor == "" {
+		return nil, errNoActor
+	}
 	req, err := req.Validate()
 	if err != nil {
 		return nil, err
@@ -367,7 +373,7 @@ func (s *Service) Teardown(ctx context.Context, req TeardownRequest) (*TeardownR
 	// is always decided before its dependent is reached.
 	done := make(map[model.ResourceKind]TeardownFinding, len(model.KindOrder))
 	for _, kind := range model.TeardownOrder() {
-		f := s.teardownOne(ctx, target, kind, active, removed, req.Apply, done)
+		f := s.teardownOne(ctx, req.Actor, target, kind, active, removed, req.Apply, done)
 		done[kind] = f
 		res.Findings = append(res.Findings, f)
 	}
@@ -422,7 +428,7 @@ func permitted(key string, allowed []string) bool {
 // teardownOne decides and, under apply, performs one removal.
 //
 // Like ensureOne it returns no error: every outcome is a finding.
-func (s *Service) teardownOne(ctx context.Context, t Target, kind model.ResourceKind, active, removed map[model.ResourceKind]model.ServiceResource, apply bool, done map[model.ResourceKind]TeardownFinding) TeardownFinding {
+func (s *Service) teardownOne(ctx context.Context, actor string, t Target, kind model.ResourceKind, active, removed map[model.ResourceKind]model.ServiceResource, apply bool, done map[model.ResourceKind]TeardownFinding) TeardownFinding {
 	f := TeardownFinding{Kind: kind, DisplayName: string(kind)}
 	prov, registered := s.registry.Get(kind)
 	if registered {
@@ -495,7 +501,7 @@ func (s *Service) teardownOne(ctx context.Context, t Target, kind model.Resource
 		f.Warning = joinWarnings(f.Warning, rm.Warning)
 	}
 
-	if err := s.store.MarkServiceResourceRemoved(ctx, rec.ID); err != nil {
+	if err := s.store.MarkServiceResourceRemoved(ctx, actor, rec.ID); err != nil {
 		// The resource is gone and the bookkeeping isn't — the opposite advice
 		// from failed, and never swallowed into it.
 		f.Status, f.Err = TeardownRemovedNotRecorded, err.Error()

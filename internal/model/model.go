@@ -133,6 +133,9 @@ type Invite struct {
 	Role        string // optional permission hint passed to connectors
 	DeliveredAt *time.Time
 	CreatedAt   time.Time
+	// CreatedBy is the API token's name, or one of the Actor constants. Empty
+	// on a row from before it was recorded: unknown.
+	CreatedBy string
 }
 
 // ResourceKind is one class of edge object the service spin-up axis creates
@@ -235,7 +238,11 @@ type ServiceResource struct {
 	// ParentID is the container it lives in — zone, account, or tunnel id.
 	// Recorded per row because the tunnel is a per-spec choice (PRSR-33), so
 	// config is not a reliable answer to "which document did this go into?".
-	ParentID  string
+	ParentID string
+	// CreatedBy is who first recorded the row, ChangedBy who last wrote it.
+	// Empty on a row from before they were recorded: unknown.
+	CreatedBy string
+	ChangedBy string
 	Status    ResourceStatus
 	CreatedAt time.Time
 	UpdatedAt time.Time

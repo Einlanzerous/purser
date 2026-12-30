@@ -65,7 +65,7 @@ func dnsInPlace() *fakeProv {
 
 func pruneReq(t *testing.T, apply, prune bool) Request {
 	t.Helper()
-	return Request{Spec: narrowedSpec(t), Apply: apply, Prune: prune}
+	return Request{Spec: narrowedSpec(t), Apply: apply, Prune: prune, Actor: "cli"}
 }
 
 // --- the flag is what makes the difference ----------------------------------
@@ -486,7 +486,7 @@ func TestPrune_RefusesAHostnameHoldingAnotherServicesResource(t *testing.T) {
 	app := &fakeProv{kind: model.ResourceAccessApp}
 	svc := newTestService(st, NewRegistry(route, app, dns))
 
-	_, err = svc.Ensure(context.Background(), Request{Spec: spec, Apply: true, Prune: true})
+	_, err = svc.Ensure(context.Background(), Request{Spec: spec, Apply: true, Actor: "cli", Prune: true})
 	if !errors.Is(err, ErrHostnameNotThisService) {
 		t.Fatalf("want ErrHostnameNotThisService, got %v", err)
 	}
@@ -513,7 +513,7 @@ func TestPrune_RefusesAHostnameHoldingAnotherServicesResource(t *testing.T) {
 	// The assertion the whole shape is for, and the one two narrower versions
 	// failed: the command the refusal names has to actually run afterwards.
 	if _, err := svc.Teardown(context.Background(),
-		TeardownRequest{ServiceKey: "argosy", Hostname: teardownHost}); err != nil {
+		TeardownRequest{Actor: "cli", ServiceKey: "argosy", Hostname: teardownHost}); err != nil {
 		t.Errorf("the teardown this refusal tells the operator to run is refused: %v", err)
 	}
 }
@@ -540,10 +540,10 @@ func TestPrune_AnotherServicesRowRefusesWithoutTheFlagToo(t *testing.T) {
 	svc := newTestService(st, NewRegistry(&fakeProv{kind: model.ResourceTunnelRoute},
 		&fakeProv{kind: model.ResourceAccessApp}, dnsInPlace()))
 
-	if _, err := svc.Ensure(context.Background(), Request{Spec: spec, Apply: true}); !errors.Is(err, ErrHostnameNotThisService) {
+	if _, err := svc.Ensure(context.Background(), Request{Spec: spec, Apply: true, Actor: "cli"}); !errors.Is(err, ErrHostnameNotThisService) {
 		t.Fatalf("want ErrHostnameNotThisService without the flag, got %v", err)
 	}
-	res, err := svc.Ensure(context.Background(), Request{Spec: spec, Apply: true, ReassignFrom: "argosy"})
+	res, err := svc.Ensure(context.Background(), Request{Spec: spec, Apply: true, Actor: "cli", ReassignFrom: "argosy"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -564,7 +564,7 @@ func TestPrune_TouchesOnlyWhatTheSpecNoLongerCallsFor(t *testing.T) {
 	svc := newTestService(st, NewRegistry(route, app, dnsInPlace()),
 		WithTunnels(prodTunnels()))
 
-	res, err := svc.Ensure(context.Background(), Request{Spec: tunnelledSpec(), Apply: true, Prune: true})
+	res, err := svc.Ensure(context.Background(), Request{Spec: tunnelledSpec(), Apply: true, Actor: "cli", Prune: true})
 	if err != nil {
 		t.Fatal(err)
 	}
