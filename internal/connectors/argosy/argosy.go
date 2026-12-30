@@ -202,7 +202,7 @@ func (c *Connector) Reconcile(ctx context.Context, in connector.Input) (connecto
 // services closed, one still open and needing a hand — where returning nil would
 // claim access was removed that demonstrably wasn't, on the one path where that
 // claim is dangerous.
-func (c *Connector) Deprovision(ctx context.Context, in connector.Input) error {
+func (c *Connector) Deprovision(_ context.Context, _ connector.Input) error {
 	return c.CanDeprovision()
 }
 

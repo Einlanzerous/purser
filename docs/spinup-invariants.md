@@ -555,7 +555,7 @@ reference to `refuseContested` (removed from the code) is reworded in the prune-
   only because `Ensure` takes its own fresh read immediately before building the
   body.
 - **An application that serves a *path* is not that hostname's application**
-  (PRSR-41). `domainHost` strips the path on purpose, so a bookmark's
+  (PRSR-41). The lookup used to strip the path on purpose, so a bookmark's
   `https://argosy…/` compares equal to a self_hosted app's bare hostname — right
   for "which hostname is this app about", wrong for "is this the app this spec
   manages", and `findApp` answered the second question with the first by taking

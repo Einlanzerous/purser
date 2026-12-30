@@ -163,14 +163,14 @@ func (c *Connector) ensureUser(ctx context.Context, in connector.Input) (user, e
 	if err != nil {
 		return user{}, err
 	}
-	switch {
-	case status == http.StatusCreated || status == http.StatusOK:
+	switch status {
+	case http.StatusCreated, http.StatusOK:
 		var u user
 		if err := json.Unmarshal(raw, &u); err != nil {
 			return user{}, fmt.Errorf("switchyard: decode created user: %w", err)
 		}
 		return u, nil
-	case status == http.StatusConflict:
+	case http.StatusConflict:
 		// Name or email already exists — reconcile to that user.
 		if u, ok, err := c.findUser(ctx, in.PersonName, in.Email); err != nil {
 			return user{}, err

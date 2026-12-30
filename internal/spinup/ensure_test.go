@@ -708,7 +708,7 @@ func TestRegistry_UnknownKindPanics(t *testing.T) {
 			t.Error("a kind the orchestrator never asks for must panic at wiring time, not run silently never")
 		}
 	}()
-	NewRegistry(absent(model.ResourceKind("dns_recrod"), "a"))
+	NewRegistry(absent(model.ResourceKind("dns_unknown"), "a"))
 }
 
 // A Service with no registry reports every step unavailable — what an

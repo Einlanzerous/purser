@@ -9,6 +9,20 @@ linters:
     - unused
     - misspell
     - revive
+  settings:
+    errcheck:
+      # The CLI's reports to stdout and stderr. A failed terminal write has nowhere to be
+      # reported, and every one of these is the last thing the command does with the value.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+  exclusions:
+    rules:
+      # A comment on every exported Key() and DisplayName() would restate the interface;
+      # comments here say why, not what (PRINCIPLES §8). The other revive rules stay on.
+      - linters: [revive]
+        text: "^exported:"
 
 formatters:
   enable:

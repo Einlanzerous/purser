@@ -16,6 +16,8 @@ go to.
 | job | proves |
 |---|---|
 | `backend.yml` / `test` | `go build ./...`, `go vet ./...`, and `go test -race ./...` against a **real Postgres 16** service container — `PURSER_TEST_DATABASE_URL` is set, so the DB-backed store and migration tests actually run rather than skipping |
+| `backend.yml` / `lint` | `golangci-lint` with `.golangci.yml`: `errcheck`, `staticcheck`, `revive`, `ineffassign`, `unused`, `misspell`, `gofmt`, `goimports`. Two exclusions are in that file with their reasons: writes to the terminal, and missing comments on exported names |
+| `backend.yml` / `govulncheck` | no known vulnerability this code can reach, in its dependencies or the Go toolchain `go.mod` names |
 
 Assume that passed. Do not spend the review re-deriving that the code compiles.
 
@@ -27,12 +29,6 @@ On anything else it runs a step named "Not applicable" that echoes one line and
 reports a pass. PR #39, docs-only, went green in 23 seconds having compiled
 nothing. On a docs, deploy, `.env.example` or workflow PR the check is
 decoration.
-
-**No linter and no formatter run anywhere in CI.** `.golangci.yml` exists and
-enables `errcheck`, `staticcheck`, `revive`, `ineffassign`, `unused`, `misspell`
-plus `gofmt`/`goimports` — and nothing invokes it. `make lint` is local-only and
-falls back to `go vet` when `golangci-lint` is not installed. An unchecked error
-return reaches `main` unremarked, so it is worth flagging where it matters.
 
 **No test in this repo has ever contacted Cloudflare, Switchyard, Lyceum or
 Argosy.** Every connector test is `httptest` against a fake the same author

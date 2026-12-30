@@ -133,7 +133,7 @@ func TestProvision_SurfacesTheEnrollmentExpiry(t *testing.T) {
 // Provision — it is decoration on the result, not a field anything
 // downstream depends on.
 func TestProvision_MalformedExpiryIsNotFatal(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"account":{"id":"11111111-2222-4333-8444-555555555555","email":"a@example.com","handle":"a","display_name":"","status":"active"},"enrollment_token":"` + mintToken() + `","enrollment_expires_at":"not-a-timestamp","outcome":"created"}`))
 	}))

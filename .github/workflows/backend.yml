@@ -72,3 +72,33 @@ jobs:
       - name: Not applicable
         if: steps.changes.outputs.go != 'true'
         run: echo "No Go/migration changes — backend tests not applicable; reporting pass."
+
+  # Not path-filtered: a new advisory can make an unchanged tree fail, and lint is quick.
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      # Heitan's lint job and linter version (SERV-542); `make lint` runs the same config.
+      - uses: golangci/golangci-lint-action@9fae48acfc02a90574d7c304a1758ef9895495fa # v7.0.1
+        with:
+          version: v2.12.2
+
+  # Fails only on a vulnerability this code can reach. A standard-library one is fixed by
+  # raising `toolchain` in go.mod.
+  vulnerabilities:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

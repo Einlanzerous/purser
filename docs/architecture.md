@@ -1028,8 +1028,8 @@ an envelope is the one nobody will think to re-check.
   Two applications serve `switchyard.zerogravity.industries`: the service, and a
   path-scoped one on `/v1/external/github` whose only policy is `decision:
   bypass` — no Access authentication, correct for a webhook that authenticates by
-  HMAC and safe only because it is confined to that path. `domainHost` strips the
-  path, so both matched, and `findApp` took the first — the bypass. Since
+  HMAC and safe only because it is confined to that path. The lookup stripped
+  the path, so both matched, and `findApp` took the first — the bypass. Since
   `desiredApp` writes `domain` from the spec, an `--apply` would have rewritten it
   to the bare hostname, widening an unauthenticated bypass to the whole service
   while the real application sat untouched.

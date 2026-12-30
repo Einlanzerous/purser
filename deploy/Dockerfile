@@ -39,8 +39,11 @@ RUN CGO_ENABLED=0 go build -trimpath \
 # 2) Runtime: slim Alpine with ca-certificates (HTTPS to the Cloudflare API +
 #    SMTP TLS) and wget (busybox) for the compose healthcheck.
 FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS runtime
-RUN apk add --no-cache ca-certificates
+#    Not root: it writes no file and listens above 1024 (SERV-542).
+RUN apk add --no-cache ca-certificates \
+ && adduser -D -u 10001 purser
 COPY --from=build /out/purser /usr/local/bin/purser
+USER purser
 ENV PURSER_ADDR=":4006"
 EXPOSE 4006
 ENTRYPOINT ["purser"]

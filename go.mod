@@ -1,6 +1,8 @@
 module github.com/Einlanzerous/purser
 
-go 1.26
+go 1.26.0
+
+toolchain go1.26.12
 
 require (
 	github.com/getkin/kin-openapi v0.135.0
@@ -21,7 +23,7 @@ require (
 	github.com/oasdiff/yaml3 v0.0.9 // indirect
 	github.com/perimeterx/marshmallow v1.1.5 // indirect
 	github.com/woodsbury/decimal128 v1.3.0 // indirect
-	golang.org/x/sync v0.17.0 // indirect
-	golang.org/x/text v0.29.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
