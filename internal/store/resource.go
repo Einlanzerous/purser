@@ -16,7 +16,8 @@ import (
 // why the two are deliberately unjoined.
 
 // UpsertServiceResource records an edge resource for (hostname, kind), or
-// updates the one already recorded. Returns the stored row.
+// updates the one already recorded, as actor. Returns the stored row. An update
+// sets changed_by and leaves created_by alone.
 //
 // The conflict target is (lower(hostname), kind), matching
 // service_resource_hostname_kind_key. Inferring on the bare column would miss a
@@ -31,7 +32,10 @@ import (
 // deliberately left alone rather than cleared — the hostname *was* taken down
 // once, and that doesn't stop having happened. Read status for the current
 // state.
-func (s *Store) UpsertServiceResource(ctx context.Context, r model.ServiceResource) (model.ServiceResource, error) {
+func (s *Store) UpsertServiceResource(ctx context.Context, actor string, r model.ServiceResource) (model.ServiceResource, error) {
+	if actor == "" {
+		return model.ServiceResource{}, fmt.Errorf("store: upsert service resource: actor is required")
+	}
 	hostname := strings.TrimSpace(r.Hostname)
 	if hostname == "" {
 		// Without a hostname there is no conflict target, so this would insert a
@@ -40,19 +44,21 @@ func (s *Store) UpsertServiceResource(ctx context.Context, r model.ServiceResour
 	}
 	var out model.ServiceResource
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO service_resource (service_key, hostname, kind, external_id, parent_id, status)
-		VALUES ($1, $2, $3, $4, $5, 'active')
+		INSERT INTO service_resource (service_key, hostname, kind, external_id, parent_id, status, created_by, changed_by)
+		VALUES ($1, $2, $3, $4, $5, 'active', $6, $6)
 		ON CONFLICT (lower(hostname), kind) DO UPDATE SET
 			service_key = EXCLUDED.service_key,
 			external_id = EXCLUDED.external_id,
 			parent_id   = EXCLUDED.parent_id,
 			status      = 'active',
+			changed_by  = EXCLUDED.changed_by,
 			updated_at  = now()
 		RETURNING id, service_key, hostname, kind, external_id, parent_id, status,
-		          created_at, updated_at, removed_at`,
-		r.ServiceKey, hostname, string(r.Kind), r.ExternalID, r.ParentID).
+		          created_at, updated_at, removed_at,
+		          COALESCE(created_by, ''), COALESCE(changed_by, '')`,
+		r.ServiceKey, hostname, string(r.Kind), r.ExternalID, r.ParentID, actor).
 		Scan(&out.ID, &out.ServiceKey, &out.Hostname, &out.Kind, &out.ExternalID, &out.ParentID,
-			&out.Status, &out.CreatedAt, &out.UpdatedAt, &out.RemovedAt)
+			&out.Status, &out.CreatedAt, &out.UpdatedAt, &out.RemovedAt, &out.CreatedBy, &out.ChangedBy)
 	if err != nil {
 		return model.ServiceResource{}, fmt.Errorf("store: upsert service resource: %w", err)
 	}
@@ -71,7 +77,10 @@ func (s *Store) UpsertServiceResource(ctx context.Context, r model.ServiceResour
 // learned the hard way (PRSR-17) applies unchanged here — a teardown that didn't
 // happen must never be recorded as one, or the next run skips something that is
 // still live.
-func (s *Store) MarkServiceResourceRemoved(ctx context.Context, id uuid.UUID) error {
+func (s *Store) MarkServiceResourceRemoved(ctx context.Context, actor string, id uuid.UUID) error {
+	if actor == "" {
+		return fmt.Errorf("store: mark service resource removed: actor is required")
+	}
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE service_resource SET
 			status     = 'removed',
@@ -79,8 +88,9 @@ func (s *Store) MarkServiceResourceRemoved(ctx context.Context, id uuid.UUID) er
 				WHEN status <> 'removed' OR removed_at IS NULL THEN now()
 				ELSE removed_at
 			END,
+			changed_by = $2,
 			updated_at = now()
-		WHERE id = $1`, id)
+		WHERE id = $1`, id, actor)
 	if err != nil {
 		return fmt.Errorf("store: mark service resource removed: %w", err)
 	}
@@ -122,7 +132,8 @@ func (s *Store) ServiceResourcesFor(ctx context.Context, serviceKey string) ([]m
 func (s *Store) serviceResources(ctx context.Context, hostname, serviceKey *string) ([]model.ServiceResource, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, service_key, hostname, kind, external_id, parent_id, status,
-		       created_at, updated_at, removed_at
+		       created_at, updated_at, removed_at,
+		       COALESCE(created_by, ''), COALESCE(changed_by, '')
 		FROM service_resource
 		WHERE ($1::text IS NULL OR lower(hostname) = lower($1))
 		  AND ($2::text IS NULL OR service_key = $2)
@@ -137,7 +148,8 @@ func (s *Store) serviceResources(ctx context.Context, hostname, serviceKey *stri
 	for rows.Next() {
 		var r model.ServiceResource
 		if err := rows.Scan(&r.ID, &r.ServiceKey, &r.Hostname, &r.Kind, &r.ExternalID,
-			&r.ParentID, &r.Status, &r.CreatedAt, &r.UpdatedAt, &r.RemovedAt); err != nil {
+			&r.ParentID, &r.Status, &r.CreatedAt, &r.UpdatedAt, &r.RemovedAt,
+			&r.CreatedBy, &r.ChangedBy); err != nil {
 			return nil, fmt.Errorf("store: scan service resource: %w", err)
 		}
 		out = append(out, r)

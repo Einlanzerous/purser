@@ -84,7 +84,7 @@ func TestEnsure_AForbiddenShapeWritesNothing(t *testing.T) {
 				st.put(model.ServiceResource{ServiceKey: spec.Key, Hostname: spec.Hostname, Kind: model.ResourceAccessApp, ExternalID: "app-1"})
 				svc := New(st, NewRegistry(access, dns, route), WithTunnels(prodTunnels()), WithLockList(ParseLockList(tc.list)))
 
-				res, err := svc.Ensure(context.Background(), Request{Spec: spec, Apply: true, Prune: true})
+				res, err := svc.Ensure(context.Background(), Request{Spec: spec, Apply: true, Actor: "cli", Prune: true})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -128,7 +128,7 @@ func TestEnsure_AnUnsettledAccessStepHoldsDNSAndPrunes(t *testing.T) {
 					st.put(model.ServiceResource{ServiceKey: spec.Key, Hostname: spec.Hostname, Kind: model.ResourceTunnelRoute, ParentID: "t"})
 					svc := newTestService(st, NewRegistry(access, dns, route))
 
-					res, err := svc.Ensure(context.Background(), Request{Spec: spec, Apply: true, Prune: true})
+					res, err := svc.Ensure(context.Background(), Request{Spec: spec, Apply: true, Actor: "cli", Prune: true})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -153,7 +153,7 @@ func TestEnsure_NoneOnAGatedHostnameIsRefusedEvenWithPrune(t *testing.T) {
 	st.put(model.ServiceResource{ServiceKey: spec.Key, Hostname: spec.Hostname, Kind: model.ResourceAccessApp, ExternalID: "app-1"})
 	svc := newTestService(st, NewRegistry(access, dns))
 
-	res, err := svc.Ensure(context.Background(), Request{Spec: spec, Apply: true, Prune: true})
+	res, err := svc.Ensure(context.Background(), Request{Spec: spec, Apply: true, Actor: "cli", Prune: true})
 	if err != nil {
 		t.Fatal(err)
 	}

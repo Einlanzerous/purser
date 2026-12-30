@@ -7,6 +7,7 @@ import (
 	"os"
 	"text/tabwriter"
 
+	"github.com/Einlanzerous/purser/internal/model"
 	"github.com/Einlanzerous/purser/internal/spinup"
 )
 
@@ -80,6 +81,7 @@ func runTeardownService(args []string) {
 	// not crashes, so the pool is closed explicitly — the arrangement offboard
 	// and provision-service both use.
 	code := teardownService(ctx, a, spinup.TeardownRequest{
+		Actor:      model.ActorCLI,
 		ServiceKey: *key,
 		Hostname:   *hostname,
 		Apply:      *apply,

@@ -78,6 +78,7 @@ func runInvite(args []string) {
 	defer a.cleanup()
 
 	res, err := a.svc.Run(ctx, invite.Request{
+		Actor:        model.ActorCLI,
 		Name:         *name,
 		Email:        *email,
 		Services:     services,

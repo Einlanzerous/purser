@@ -125,7 +125,17 @@ type Input struct {
 	// is empty (a record written before this field existed, or by an audit that
 	// found no id upstream).
 	ExternalID string
+
+	// NewOnly refuses an account that already exists upstream: Provision must
+	// return ErrAccountExists rather than use, reactivate or mint for it. Set
+	// for an invite that came over the HTTP API (SERV-551). A connector whose
+	// Provision hands out nothing for an existing account may ignore it.
+	NewOnly bool
 }
+
+// ErrAccountExists is a NewOnly Provision's refusal. It is a failure, not
+// unavailability: `purser invite` for the same address is the way on.
+var ErrAccountExists = errors.New("connector: an account already exists upstream and an API invite only creates new ones — add it with `purser invite`")
 
 // ProjectGrant assigns a person a role on a project. Key "*" is a wildcard
 // meaning "every project" (a connector expands it, and a specific-key grant for

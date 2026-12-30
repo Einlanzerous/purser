@@ -40,7 +40,7 @@ func (s *memStore) ServiceResourcesForHostname(_ context.Context, hostname strin
 	return out, nil
 }
 
-func (s *memStore) UpsertServiceResource(_ context.Context, r model.ServiceResource) (model.ServiceResource, error) {
+func (s *memStore) UpsertServiceResource(_ context.Context, _ string, r model.ServiceResource) (model.ServiceResource, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r.ID, r.Status = uuid.New(), model.ResourceActive
@@ -48,7 +48,7 @@ func (s *memStore) UpsertServiceResource(_ context.Context, r model.ServiceResou
 	return r, nil
 }
 
-func (s *memStore) MarkServiceResourceRemoved(_ context.Context, id uuid.UUID) error {
+func (s *memStore) MarkServiceResourceRemoved(_ context.Context, _ string, id uuid.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k, r := range s.rows {
@@ -99,7 +99,7 @@ func spinupServer(t *testing.T) (*httptest.Server, *memStore) {
 		&stubProv{kind: model.ResourceTunnelRoute},
 	), spinup.WithTunnels(spinup.TunnelSet{spinup.TunnelProd: "tunnel-1"}))
 
-	srv := httptest.NewServer(New(nil, svc, nil, "").Handler())
+	srv := httptest.NewServer(New(nil, svc, nil, openAuth()).Handler())
 	t.Cleanup(srv.Close)
 	return srv, st
 }
@@ -285,7 +285,7 @@ func TestSpinup_EchoesTheNormalizedSpec(t *testing.T) {
 // A build with no orchestrator answers 503 rather than panicking on the first
 // request.
 func TestSpinup_NoOrchestratorIs503(t *testing.T) {
-	srv := httptest.NewServer(New(nil, nil, nil, "").Handler())
+	srv := httptest.NewServer(New(nil, nil, nil, openAuth()).Handler())
 	defer srv.Close()
 	code, body := postSpinup(t, srv, map[string]any{"service": "argosy"})
 	if code != http.StatusServiceUnavailable {
@@ -318,7 +318,7 @@ func TestSpinup_AWarningSurvivesTheHTTPPath(t *testing.T) {
 	log.SetOutput(&logged)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
-	srv := httptest.NewServer(New(nil, svc, nil, "").Handler())
+	srv := httptest.NewServer(New(nil, svc, nil, openAuth()).Handler())
 	defer srv.Close()
 
 	code, body := postSpinup(t, srv, map[string]any{
@@ -398,7 +398,7 @@ func TestSpinup_NeedsAttentionSeparatesUnconfiguredFromAlreadyCorrect(t *testing
 		&stubProv{kind: model.ResourceAccessApp},
 		&stubProv{kind: model.ResourceTunnelRoute},
 	))
-	srv := httptest.NewServer(New(nil, unconfigured, nil, "").Handler())
+	srv := httptest.NewServer(New(nil, unconfigured, nil, openAuth()).Handler())
 	defer srv.Close()
 
 	body := map[string]any{
@@ -447,11 +447,11 @@ func TestSpinup_PruneDefaultsOffAndNeedsApply(t *testing.T) {
 				&stubProv{kind: model.ResourceAccessApp},
 				prov,
 			), spinup.WithTunnels(spinup.TunnelSet{spinup.TunnelProd: "tunnel-1"}))
-			srv := httptest.NewServer(New(nil, svc, nil, "").Handler())
+			srv := httptest.NewServer(New(nil, svc, nil, openAuth()).Handler())
 			defer srv.Close()
 
 			// A row for a kind this direct spec does not call for.
-			_, _ = st.UpsertServiceResource(context.Background(), model.ServiceResource{
+			_, _ = st.UpsertServiceResource(context.Background(), "cli", model.ServiceResource{
 				ServiceKey: "argosy", Hostname: "argosy.zerogravity.industries",
 				Kind: model.ResourceTunnelRoute, ExternalID: "", ParentID: "tunnel-1",
 			})
@@ -520,10 +520,10 @@ func TestSpinup_PruningAnotherServicesHostnameIs409(t *testing.T) {
 		&stubProv{kind: model.ResourceAccessApp},
 		prov,
 	), spinup.WithTunnels(spinup.TunnelSet{spinup.TunnelProd: "tunnel-1"}))
-	srv := httptest.NewServer(New(nil, svc, nil, "").Handler())
+	srv := httptest.NewServer(New(nil, svc, nil, openAuth()).Handler())
 	defer srv.Close()
 
-	_, _ = st.UpsertServiceResource(context.Background(), model.ServiceResource{
+	_, _ = st.UpsertServiceResource(context.Background(), "cli", model.ServiceResource{
 		ServiceKey: "argosy", Hostname: "argosy.zerogravity.industries",
 		Kind: model.ResourceTunnelRoute, ParentID: "tunnel-1",
 	})

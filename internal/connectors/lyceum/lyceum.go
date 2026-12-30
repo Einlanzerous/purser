@@ -113,6 +113,9 @@ func (c *Connector) Provision(ctx context.Context, in connector.Input) (connecto
 			Instructions: redeem,
 		}, nil
 	case http.StatusConflict:
+		if in.NewOnly {
+			return connector.Result{}, fmt.Errorf("lyceum: %w", connector.ErrAccountExists)
+		}
 		// Already provisioned — Lyceum's email is UNIQUE. Reconcile to success
 		// with no new secret (consistent with "already exists = reconcile").
 		return connector.Result{

@@ -82,7 +82,8 @@ The tree is the directory tour. Only the rules the tree does not show:
   identity key and person id is what idempotency keys on. Never optional, never
   defaulted, never keyed on `--name`. Migration 0005 enforces it (`NOT VALID`).
 - **A name mismatch blocks `--deliver email` but only warns on copy-paste**
-  (`ErrNameConflictOnEmail`, 409 over HTTP). Do not unify the two behaviours:
+  (`ErrNameConflictOnEmail`; over HTTP any recorded email is a 409, so the
+  mismatch never arises there). Do not unify the two behaviours:
   only one of the paths can be taken back.
 - **`person.email` is unique case-insensitively** (migration 0003); every
   conflict target infers on `lower(email)`.
@@ -136,6 +137,22 @@ The tree is the directory tour. Only the rules the tree does not show:
 - **Switchyard user create needs the email set** (the SSO join key).
 - **Connectors treat "already exists" upstream as success,** and a per-service
   failure never aborts the whole invite.
+
+### The HTTP API (SERV-551)
+
+- **Only the owner runs `purser token issue` or `purser token revoke`; an agent asks.**
+  The code cannot tell them apart, so this rule is the guard.
+- **A `/v1` route is registered with `Server.v1`, which requires its scope.**
+  Scopes are separate kinds: none includes another.
+- **`matchToken` in `internal/api/auth.go` is the only token comparison:**
+  digests, constant time, no early exit, no SQL filter by hash. No log line or
+  response carries a token, a hash or the `Authorization` header.
+- **`api_token` rows are revoked, never deleted.** That one was ever issued is
+  what keeps `/v1` checked.
+- **Every write names an actor** (`created_by` / `changed_by`). The columns stay
+  nullable so the release before them can still insert after a rollback.
+- **The API sets `NewOnly`.** A connector whose `Provision` would hand out
+  anything for an existing account must refuse with `ErrAccountExists`.
 
 ### Build identity
 

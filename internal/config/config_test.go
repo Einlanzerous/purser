@@ -190,3 +190,19 @@ func TestLoad_OwnerOnlySettings(t *testing.T) {
 		t.Errorf("lock list = %q, want it verbatim", cfg.OwnerOnlyHosts)
 	}
 }
+
+// SERV-551: a blank old token is unset, and open mode is on for exactly "true".
+func TestLoad_APITokenAndAllowNoToken(t *testing.T) {
+	for value, want := range map[string]string{"": "", "   ": "", "\t\n": "", " x ": " x "} {
+		t.Setenv("PURSER_API_TOKEN", value)
+		if got := Load().APIToken; got != want {
+			t.Errorf("PURSER_API_TOKEN %q read as %q, want %q", value, got, want)
+		}
+	}
+	for value, want := range map[string]bool{"true": true, "": false, "TRUE": false, "1": false, "true ": false, "yes": false} {
+		t.Setenv("PURSER_ALLOW_NO_TOKEN", value)
+		if got := Load().AllowNoToken; got != want {
+			t.Errorf("PURSER_ALLOW_NO_TOKEN %q: %v, want %v", value, got, want)
+		}
+	}
+}

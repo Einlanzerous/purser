@@ -265,9 +265,73 @@ purser access                # who may reach every Access app, read-only
 purser set-access --to self|members --hostname HOST [--hostname HOST ...] [--apply]   # previews by default
 purser audit [--email EMAIL] [--to svc1,svc2]              # report drift, read-only
 purser reconcile --email EMAIL | --all [--to svc1,svc2]    # repair records
+purser token issue NAME --scope read|invite|edge [--show]  # mint an API token, printed once
+purser token list
+purser token revoke NAME --scope read|invite|edge
 purser migrate               # apply DB migrations and exit
 purser version
 ```
+
+### The HTTP API and its tokens
+
+Every `/v1` route takes `Authorization: Bearer <token>`. A token has one scope,
+and no scope includes another:
+
+| Route | `read` | `invite` | `edge` |
+|---|---|---|---|
+| `GET /healthz` | open | open | open |
+| `GET /v1/invites/{id}` | yes | no | no |
+| `POST /v1/invites` | no | yes | no |
+| `POST /v1/spinups`, preview or apply | no | no | yes |
+| `POST /v1/teardowns`, preview or apply | no | no | yes |
+
+A wrong scope is a 403 naming the scope needed; a missing, unknown or revoked
+token is a 401; if the token table cannot be read the answer is 503.
+
+```sh
+docker exec purser purser token issue some-caller --scope invite | <store it>
+docker exec purser purser token list
+docker exec purser purser token revoke some-caller --scope invite
+```
+
+`issue` writes the token, and nothing else, to stdout. Only its SHA-256 is
+stored, so it cannot be shown again. It refuses a terminal without `--show`;
+`docker exec` without `-t` gives the command a pipe, so it cannot tell, and
+running it unpiped there prints the token on your screen. Names are
+`[a-z0-9-]`, up to 32 characters; `cli`, `legacy` and `unauthenticated` are
+reserved. A name holds at most one live token per scope. An issue or a revoke
+takes effect on the next request.
+
+`PURSER_API_TOKEN`, the old single token, is still accepted for all three scopes
+while set. Each use logs `api: WARNING old PURSER_API_TOKEN used`.
+
+**Starting.** `purser serve` refuses to start when there is no live token,
+`PURSER_API_TOKEN` is blank and `PURSER_ALLOW_NO_TOKEN` is not `true`. With
+`PURSER_ALLOW_NO_TOKEN=true`, a blank old token and no token ever issued, `/v1`
+is served with no check. The first issue turns checking on, and revoking never
+turns it off again.
+
+A server that refuses to start restart-loops, which takes `docker exec` away.
+Issue a token with a one-off container instead:
+`docker compose run --rm --no-deps purser token issue NAME --scope read`. The
+log driver may capture that container's output, so revoke and reissue the token
+with `docker exec` once Purser is up.
+
+**What the API will not do, whatever the token.** `POST /v1/invites` takes only
+an empty or `member` role; the admin preset is CLI only. It onboards new people
+only: an email already recorded is a 409, and a service where the account
+already exists upstream is reported as failed, with no credential. To retry a
+half-failed invite, or to add a service to someone, use `purser invite`, which
+skips what already succeeded.
+
+**Who did it.** Each invite and edge row records `created_by`, and edge rows
+`changed_by`: a token name, `cli`, `legacy` or `unauthenticated`. Rows from
+before are empty, meaning unknown. `GET /v1/invites/{id}` returns `created_by`,
+`null` when unknown.
+
+**What this does not cover.** The CLI checks no token: anyone with Docker access
+on the host can do everything, including minting. A row names a token, not a
+person, and the API is plain HTTP on the internal network.
 
 ### Reading the roster
 
@@ -832,13 +896,15 @@ someone against a same-named stranger.
 
 ### HTTP API
 
-Bearer-authenticated with `PURSER_API_TOKEN` (also relies on
-construct_net/Tailscale isolation).
+Bearer-authenticated with a named, scoped token — see
+[The HTTP API and its tokens](#the-http-api-and-its-tokens). It also relies on
+construct_net/Tailscale isolation.
 
 - `GET  /healthz`
 - `POST /v1/invites` — `{ "name", "email", "services": [...], "bundle", "role", "deliver" }`
   (omit both `services` and `bundle` to grant the default bundle; `name` and
-  `email` are required and a request without either is a `400`)
+  `email` are required and a request without either is a `400`, as is a `role`
+  other than empty or `member`; a recorded `email` is a `409`)
 - `GET  /v1/invites/{id}` — status
 - `POST /v1/spinups` — `{ "service", "hostname", "mode", "upstream", "access",
   "display_name", "logo", "tunnel", "apply", "prune", "reassign_from" }` — stand
@@ -890,23 +956,16 @@ two non-terminal states an outcome never carries. Note that `pending` there mean
 > `status: "failed"`; the flag is gone rather than derived, so there is exactly
 > one field to read.
 
-`name_conflict` is present when the request's `name` disagreed with the stored
-person; the stored name was kept and the invite ran anyway. It is also written
-to the server log, so a caller that ignores the field still leaves a record.
-
-```json
-"name_conflict": { "email": "ada@example.com", "stored": "Ada Lovelace", "requested": "Ada Lovelacce" }
-```
-
-The same disagreement on `"deliver": "email"` is a **`409 Conflict`** instead —
-nothing is provisioned and no mail is sent. The response body names both sides
-so the caller can correct the address or the name.
+Over HTTP an invite for a recorded email is a **`409 Conflict`**, on either
+delivery: nothing is written or provisioned and no mail is sent. So the CLI's
+name-mismatch warning, `name_conflict`, never appears here.
 
 ## Configuration
 
 Env vars, `PURSER_`-prefixed, with a `DATABASE_URL` fallback — see
 [`.env.example`](.env.example). Key ones: `PURSER_DATABASE_URL`,
-`PURSER_API_TOKEN`, `PURSER_SWITCHYARD_TOKEN`, `PURSER_LYCEUM_OWNER_TOKEN`,
+`PURSER_API_TOKEN` (the old single API token), `PURSER_ALLOW_NO_TOKEN`,
+`PURSER_SWITCHYARD_TOKEN`, `PURSER_LYCEUM_OWNER_TOKEN`,
 `PURSER_CF_*`, `PURSER_OWNER_ONLY_HOSTS`, `PURSER_LAUNCHER_URL`,
 `PURSER_SMTP_*`.
 

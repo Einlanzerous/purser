@@ -101,7 +101,9 @@ type statusResponse struct {
 	Role        string     `json:"role,omitempty"`
 	DeliveredAt *time.Time `json:"delivered_at,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
-	Tasks       []taskDTO  `json:"tasks"`
+	// CreatedBy is null on an invite from before it was recorded: unknown.
+	CreatedBy *string   `json:"created_by"`
+	Tasks     []taskDTO `json:"tasks"`
 }
 
 type taskDTO struct {
@@ -119,6 +121,9 @@ func newStatusResponse(inv model.Invite, tasks []model.ProvisionTask) statusResp
 		Role:        inv.Role,
 		DeliveredAt: inv.DeliveredAt,
 		CreatedAt:   inv.CreatedAt,
+	}
+	if inv.CreatedBy != "" {
+		out.CreatedBy = &inv.CreatedBy
 	}
 	for _, t := range tasks {
 		out.Tasks = append(out.Tasks, taskDTO{

@@ -187,7 +187,7 @@ func TestRun_DefaultBundle_ProvisionsSetAndGrantsUserLevel(t *testing.T) {
 	reg := connector.NewRegistry(cf, ly, ar, sw)
 
 	svc := New(seededStore(t, st, reg), reg, nil, WithBundles(testBundles()))
-	res, err := svc.Run(context.Background(), Request{
+	res, err := svc.Run(context.Background(), Request{Actor: "cli",
 		Name: "Ada", Email: "ada@example.com", Delivery: model.DeliverCopyPaste,
 	})
 	if err != nil {
@@ -218,7 +218,7 @@ func TestRun_AllBundle_PassesUserProjectGrantToSwitchyard(t *testing.T) {
 	reg := connector.NewRegistry(cf, ly, ar, sw)
 
 	svc := New(seededStore(t, st, reg), reg, nil, WithBundles(testBundles()))
-	if _, err := svc.Run(context.Background(), Request{
+	if _, err := svc.Run(context.Background(), Request{Actor: "cli",
 		Name: "Ada", Email: "ada@example.com", Bundle: "all", Delivery: model.DeliverCopyPaste,
 	}); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -241,7 +241,7 @@ func TestRun_UnknownBundle_FailsBeforeAnyProvisioning(t *testing.T) {
 	reg := connector.NewRegistry(ar)
 
 	svc := New(seededStore(t, st, reg), reg, nil, WithBundles(testBundles()))
-	_, err := svc.Run(context.Background(), Request{
+	_, err := svc.Run(context.Background(), Request{Actor: "cli",
 		Name: "Ada", Email: "ada@example.com", Bundle: "nope", Delivery: model.DeliverCopyPaste,
 	})
 	if err == nil {
@@ -258,7 +258,7 @@ func TestRun_BundleNamingUnregisteredService_IsRejected(t *testing.T) {
 	reg := connector.NewRegistry(ar) // no cloudflare/lyceum registered
 
 	svc := New(seededStore(t, st, reg), reg, nil, WithBundles(testBundles()))
-	err := svc.Validate(Request{Name: "Ada", Email: "ada@example.com", Bundle: "media"})
+	err := svc.Validate(Request{Actor: "cli", Name: "Ada", Email: "ada@example.com", Bundle: "media"})
 	if err == nil {
 		t.Fatal("a bundle naming an unregistered service should fail validation")
 	}

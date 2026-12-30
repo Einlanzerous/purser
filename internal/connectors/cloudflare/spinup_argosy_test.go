@@ -155,7 +155,7 @@ func TestArgosy_AlreadyUpIsAdoptedWithoutTouchingTheEdge(t *testing.T) {
 		t.Errorf("a plan must only read the Access API, last call was %s %s", apps.lastMethod, apps.lastPath)
 	}
 
-	applied, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true})
+	applied, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true, Actor: "cli"})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -224,7 +224,7 @@ func TestArgosy_AnOmittedLogoNoLongerClearsTheLiveOne(t *testing.T) {
 		t.Errorf("an unresolved icon must never be reported as a spec asking for none: %q", f.Detail)
 	}
 
-	if _, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true}); err != nil {
+	if _, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true, Actor: "cli"}); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	// An adopt writes a row and makes no upstream call, so the tile is untouched
@@ -271,7 +271,7 @@ func TestArgosy_LogoNoneStillClearsTheLiveOne(t *testing.T) {
 
 	// And the apply really does clear it — an empty string written, not the key
 	// omitted, which is what makes this destructive rather than inert.
-	if _, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true}); err != nil {
+	if _, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true, Actor: "cli"}); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	if apps.lastMethod != "PUT" {
@@ -322,7 +322,7 @@ func TestArgosy_APlacardMarkRepointsAWrongLogo(t *testing.T) {
 		t.Errorf("the plan must name the url it would write; %q missing from %q", mark.URL, f.Detail)
 	}
 
-	if _, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true}); err != nil {
+	if _, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true, Actor: "cli"}); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	if got := apps.lastBody["logo_url"]; got != mark.URL {
@@ -341,7 +341,7 @@ func TestArgosy_SecondRunIsAllOKAndPendingIsZero(t *testing.T) {
 	svc, _ := argosyEdge(t, z, apps, logo.Client(), nil)
 	spec := argosySpec(logo.URL)
 
-	if _, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true}); err != nil {
+	if _, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true, Actor: "cli"}); err != nil {
 		t.Fatalf("first apply: %v", err)
 	}
 	writesAfterFirst := z.writes()
@@ -376,7 +376,7 @@ func TestArgosy_AnUnreadableAccessListHoldsDNSForABookmarkToo(t *testing.T) {
 	apps := &accessAPI{listStatus: 500}
 	svc, _ := argosyEdge(t, z, apps, nil, nil)
 
-	res, err := svc.Ensure(ctx, spinup.Request{Spec: argosySpec(""), Apply: true})
+	res, err := svc.Ensure(ctx, spinup.Request{Spec: argosySpec(""), Apply: true, Actor: "cli"})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -413,7 +413,7 @@ func TestArgosy_AGatedServiceHoldsDNSWhenAccessIsUnreadable(t *testing.T) {
 	}
 	// And an apply on the same plan writes nothing, because blocked is decided
 	// before the write rather than reported after one.
-	applied, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true})
+	applied, err := svc.Ensure(ctx, spinup.Request{Spec: spec, Apply: true, Actor: "cli"})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}

@@ -78,7 +78,8 @@ connector (`catenary`, PRSR-50): "all four" read as "every connector".
   evidence that a mistyped `--email` landed on a *different existing person*, and
   email mails them working credentials before any warning can be read — so Run
   returns `ErrNameConflictOnEmail` before writing an invite row or provisioning
-  (409 over HTTP). Copy-paste warns and proceeds; the operator is the gate there.
+  Copy-paste warns and proceeds; the operator is the gate there. Over HTTP any
+  recorded email is a 409, so the mismatch never arises.
   Don't "simplify" these into one behaviour: the asymmetry is the point, because
   only one of the two paths can be taken back.
 - **`person.email` is unique case-insensitively** (migration 0003), and every

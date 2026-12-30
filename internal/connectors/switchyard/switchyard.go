@@ -171,6 +171,9 @@ func (c *Connector) ensureUser(ctx context.Context, in connector.Input) (user, e
 		}
 		return u, nil
 	case http.StatusConflict:
+		if in.NewOnly {
+			return user{}, fmt.Errorf("switchyard: %w", connector.ErrAccountExists)
+		}
 		// Name or email already exists — reconcile to that user.
 		if u, ok, err := c.findUser(ctx, in.PersonName, in.Email); err != nil {
 			return user{}, err
