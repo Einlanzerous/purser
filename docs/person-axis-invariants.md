@@ -188,5 +188,6 @@ connector (`catenary`, PRSR-50): "all four" read as "every connector".
 - **Switchyard needs the email set** on user create — it's the SSO join key
   (`users.email`). Don't drop it.
 - Connectors should treat "already exists" upstream as success (reconcile) so a
-  failed-only retry is safe.
+  failed-only retry is safe. Under `NewOnly` (an HTTP API invite, SERV-551) it
+  is the reverse: refuse with `ErrAccountExists`.
 - Per-service failures must not abort the whole invite.

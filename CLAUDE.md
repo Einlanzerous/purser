@@ -135,7 +135,8 @@ The tree is the directory tour. Only the rules the tree does not show:
   beside the status; do not reuse `TaskPending` (queued). `provision_task.status`
   is CHECK-constrained, so a new status needs a migration.
 - **Switchyard user create needs the email set** (the SSO join key).
-- **Connectors treat "already exists" upstream as success,** and a per-service
+- **Connectors treat "already exists" upstream as success** (except under
+  `NewOnly`, see "The HTTP API"), and a per-service
   failure never aborts the whole invite.
 
 ### The HTTP API (SERV-551)
