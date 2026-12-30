@@ -56,7 +56,7 @@ func (f *fakeConn) lastInput() connector.Input {
 
 // Reconcile returns whatever the test configured. recErr wins over recResult,
 // so a test can simulate an unverifiable connector.
-func (f *fakeConn) Reconcile(_ context.Context, in connector.Input) (connector.ReconcileResult, error) {
+func (f *fakeConn) Reconcile(_ context.Context, _ connector.Input) (connector.ReconcileResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.recCalls++

@@ -29,14 +29,14 @@ func (u *Unavailable) DisplayName() string { return u.Display }
 // the operator note anyway.
 func (u *Unavailable) Icon() string { return "" }
 
-func (u *Unavailable) Provision(ctx context.Context, in Input) (Result, error) {
+func (u *Unavailable) Provision(_ context.Context, _ Input) (Result, error) {
 	return Result{}, fmt.Errorf("%w: %s", ErrPending, u.Reason)
 }
 
 // Reconcile can't check anything for a connector that isn't configured. It
 // reports ErrPending rather than "not found", so an audit shows the service as
 // unknown instead of falsely claiming the person has no access.
-func (u *Unavailable) Reconcile(ctx context.Context, in Input) (ReconcileResult, error) {
+func (u *Unavailable) Reconcile(_ context.Context, _ Input) (ReconcileResult, error) {
 	return ReconcileResult{}, fmt.Errorf("%w: %s", ErrPending, u.Reason)
 }
 
@@ -44,7 +44,7 @@ func (u *Unavailable) Reconcile(ctx context.Context, in Input) (ReconcileResult,
 // ErrRevokeUnavailable rather than ErrPending so the operator note says
 // "revoking not yet available" instead of talking about provisioning on an
 // offboard — same bucket, right sentence.
-func (u *Unavailable) Deprovision(ctx context.Context, in Input) error {
+func (u *Unavailable) Deprovision(_ context.Context, _ Input) error {
 	return fmt.Errorf("%w: %s", ErrRevokeUnavailable, u.Reason)
 }
 

@@ -33,7 +33,7 @@ func TestSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 
 	var (
 		mu       sync.Mutex
@@ -48,7 +48,7 @@ func TestSend(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		br := bufio.NewReader(conn)
 		w := func(s string) { _, _ = conn.Write([]byte(s + "\r\n")) }
 		w("220 purser-test ESMTP")

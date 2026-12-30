@@ -1447,7 +1447,7 @@ func bypassApp(hostname string) map[string]any {
 // A path-scoped application is not this hostname's application, and an update
 // must never land on it.
 //
-// This is PRSR-41 in one test. domainHost strips the path — deliberately, so a
+// This is PRSR-41 in one test. The lookup stripped the path — deliberately, so a
 // bookmark's URL and a self_hosted app's bare hostname compare equal — so the
 // bypass app *matched* the hostname, and findApp took the first match. It sorts
 // first here for the same reason it did live.
@@ -1459,8 +1459,8 @@ func bypassApp(hostname string) map[string]any {
 // untouched, so nothing looked like it had landed in the wrong place.
 func TestFindApp_APathScopedApplicationIsNotThisHostnamesApp(t *testing.T) {
 	logo := logoServer(t, http.StatusOK, "image/png")
-	real := liveGatedApp("")
-	api := &accessAPI{apps: []map[string]any{bypassApp(testHost), real}}
+	whole := liveGatedApp("")
+	api := &accessAPI{apps: []map[string]any{bypassApp(testHost), whole}}
 	p := newAccessProv(t, api, AccessConfig{GroupID: testGroup, LogoClient: logo.Client()})
 
 	st, err := p.Inspect(context.Background(), spinup.Target{Spec: gatedSpec(t, logo.URL)})

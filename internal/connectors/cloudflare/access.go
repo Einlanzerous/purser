@@ -687,8 +687,8 @@ func (p *AccessProvisioner) diff(ctx context.Context, live rawApp, spec spinup.S
 		diffs = append(diffs, fmt.Sprintf("name is %q, spec wants %q", got, want))
 	}
 	// No domain check here, deliberately. findApp only returns an application
-	// that serves this hostname whole, so `domainHost(live) != spec.Hostname` can
-	// no longer be true and the line it used to print would be source with no
+	// that serves this hostname whole, so a live domain that differs from
+	// spec.Hostname cannot reach here and a line for it would be source with no
 	// reachable caller (PRSR-41). The check moved rather than went away: it is
 	// now the thing that decides *which* application this is, before any of this
 	// runs, which is a stronger place for it than a drift line an operator has to
@@ -812,21 +812,6 @@ func (p *AccessProvisioner) logoDiff(ctx context.Context, live string, spec spin
 		// being invisible for ever. A note keeps the step ok.
 		return nil, appendShapeNote(nil, shape, live)
 	}
-}
-
-// domainHost reduces an application's `domain` to a bare lowercase hostname, so
-// a bookmark's "https://argosy.zerogravity.industries/" and a self_hosted app's
-// "argosy.zerogravity.industries" compare equal. A self_hosted domain may carry
-// a path, which is not part of the identity here.
-func domainHost(domain string) string {
-	d := strings.TrimSpace(strings.ToLower(domain))
-	if i := strings.Index(d, "://"); i >= 0 {
-		d = d[i+3:]
-	}
-	if i := strings.IndexAny(d, "/?#"); i >= 0 {
-		d = d[:i]
-	}
-	return strings.TrimRight(d, ".")
 }
 
 // ─── the logo ──────────────────────────────────────────────────────────────
@@ -1255,8 +1240,8 @@ const (
 // which is more useful than an error that stops the run". Running the binary
 // against the estate showed what that costs (PRSR-41).
 //
-// domainHost strips the path, because it exists to make a bookmark's
-// "https://argosy…/" compare equal to a self_hosted app's bare hostname. Two
+// The comparison stripped the path, to make a bookmark's "https://argosy…/"
+// compare equal to a self_hosted app's bare hostname. Two
 // applications therefore matched switchyard.zerogravity.industries: the service
 // itself, and a **path-scoped** application on
 // switchyard.zerogravity.industries/v1/external/github whose single policy is
@@ -1430,9 +1415,9 @@ func (p *AccessProvisioner) listAll(ctx context.Context, base, what string) ([]r
 // servesWholeHost reports whether app fronts the hostname itself rather than a
 // path beneath it.
 //
-// domainHost cannot answer this — it strips the path on purpose, so that a
+// Comparing hostnames with the path stripped cannot answer this. It makes a
 // bookmark's "https://argosy.zerogravity.industries" and a self_hosted app's
-// bare hostname compare equal. That is right for "which hostname is this app
+// bare hostname compare equal, which is right for "which hostname is this app
 // about" and wrong for "is this app the one this spec manages", and PRSR-41 is
 // what happens when the second question is answered with the first.
 //
@@ -1530,9 +1515,9 @@ func (p *AccessProvisioner) listAll(ctx context.Context, base, what string) ([]r
 // have Purser disagree with what an operator sees. The extra fields are a safety
 // check on a candidate, not a wider net.
 //
-// The scheme is stripped for the same reason domainHost strips it, and a
-// trailing slash with it: "https://argosy.zerogravity.industries/" is the whole
-// host, not a path under it. Anything left after the hostname is a path.
+// The scheme and a trailing slash are stripped, because a bookmark carries both:
+// "https://argosy.zerogravity.industries/" is the whole host, not a path under
+// it. Anything left after the hostname is a path.
 func servesWholeHost(app rawApp, hostname string) hostVerdict {
 	if !isWholeHost(appStr(app, "domain"), hostname) {
 		return hostPath
