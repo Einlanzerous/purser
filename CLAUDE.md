@@ -45,6 +45,13 @@ The tree is the directory tour. Only the rules the tree does not show:
   prints its summary, so a warning logged and also reported prints twice.
 - Conventional commits and release-please per `PRINCIPLES.md`; image is
   `ghcr.io/einlanzerous/purser`.
+- **Actions are pinned to commit SHAs and base images to digests** (SERV-540); a tag can be
+  moved under us. To refresh one by hand, until Renovate does it (SERV-180): take the SHA
+  beside the new release tag from `git ls-remote --tags https://github.com/<owner>/<action>`
+  (the `^{}` line if there is one) and update the version comment; for an image, take the
+  digest from `docker buildx imagetools inspect alpine:3.23` and keep the tag, which the
+  base-image check reads. A pinned base gets no security fixes until someone refreshes it.
+  The shared reviewer stays on construct-server's `@main` on purpose.
 
 ## Invariants — don't break these
 
