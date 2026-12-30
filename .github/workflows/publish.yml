@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
   packages: write
+  # For the attest step at the end of the job (SERV-555): `id-token` gets the
+  # signing certificate, `attestations` stores the result with GitHub.
+  id-token: write
+  attestations: write
 
 # `:latest` has one writer after this file's `flavor: latest=false`, but one writer
 # is not an ordering. Merge two PRs a minute apart and both main builds run: layer
@@ -140,6 +144,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        id: build
         with:
           context: .
           file: deploy/Dockerfile
@@ -168,6 +173,9 @@ jobs:
             GIT_SHA=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          # An SBOM beside the image (SERV-555), from a scanner pinned by digest
+          # like every other build input.
+          sbom: generator=docker/buildkit-syft-scanner:stable-1@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
 
       # ── Tell construct-server that dev has something new to pull (SERV-108) ──
       #
@@ -219,3 +227,15 @@ jobs:
           event-type: deploy-dev
           client-payload: |
             {"image": "purser", "repo": "purser", "sha": "${{ github.sha }}"}
+
+      # Signed provenance for the digest just pushed (SERV-555). The attestation
+      # is stored with GitHub, not pushed to the registry. Keep this step last,
+      # and without continue-on-error: it runs whenever the push happened, even
+      # if the dev notify above failed, and a signing fault turns the run red
+      # without holding the image back.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          subject-name: ghcr.io/einlanzerous/purser
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: false
