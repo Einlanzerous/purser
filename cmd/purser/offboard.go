@@ -5,9 +5,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/Einlanzerous/purser/internal/invite"
 )
@@ -81,7 +83,41 @@ func offboard(ctx context.Context, a *app, req invite.OffboardRequest) int {
 		return 1
 	}
 	printOffboard(res)
+	// Read after the revocations, and kept out of the exit code: nothing about
+	// this policy may delay or block an offboard.
+	printDomainRule(ctx, os.Stderr, a.domainRule, res.Person.Email)
 	return offboardExit(res)
+}
+
+// domainRuleReader is cloudflare.AccessProvisioner.MembersDomainRule.
+type domainRuleReader func(ctx context.Context, email string) (hasRule, applies bool, err error)
+
+const domainRuleTimeout = 15 * time.Second
+
+// printDomainRule says when removing someone from the Access group is not enough:
+// the shared members policy also admits an email domain (SERV-520). It never
+// prints the domain, nor the read's error, which is not ours to vouch for.
+func printDomainRule(ctx context.Context, w io.Writer, read domainRuleReader, email string) {
+	if read == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, domainRuleTimeout)
+	defer cancel()
+	hasRule, applies, err := read(ctx, email)
+	switch {
+	case err != nil:
+		fmt.Fprintln(w, "\nNote: the shared members policy could not be read, so whether it lets in an")
+		fmt.Fprintln(w, "email domain is unknown. If it does, an address there still gets in after")
+		fmt.Fprintln(w, "leaving the Access group. Check the policy in Cloudflare (`purser access`).")
+	case hasRule:
+		fmt.Fprintln(w, "\nNote: the shared members policy also lets in any address at the members")
+		fmt.Fprintln(w, "email domain, in the Access group or not. Offboarding does not change that:")
+		fmt.Fprintln(w, "it has to be dealt with at the mail domain or in Cloudflare.")
+		if applies {
+			fmt.Fprintln(w, "THIS APPLIES TO THEM: their address is at that domain, so they can still sign")
+			fmt.Fprintln(w, "in to every app that uses the policy.")
+		}
+	}
 }
 
 // printOffboard writes the per-service verdicts to stdout and the operator's
