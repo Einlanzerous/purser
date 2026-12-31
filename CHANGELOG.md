@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.1](https://github.com/Einlanzerous/purser/compare/v0.22.0...v0.22.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **offboard:** say when the members email domain still lets a person in (SERV-520) ([#83](https://github.com/Einlanzerous/purser/issues/83)) ([4541d78](https://github.com/Einlanzerous/purser/commit/4541d78eee84aed4eeb8f38bb3e5e36485318194))
+
 ## [0.22.0](https://github.com/Einlanzerous/purser/compare/v0.21.0...v0.22.0) (2026-12-30)
 
 
