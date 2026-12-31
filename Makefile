@@ -32,12 +32,13 @@ test: ## Run unit tests (DB-backed tests skip unless PURSER_TEST_DATABASE_URL is
 	$(GO) test -race ./...
 
 test-db: ## Spin a throwaway Postgres 16 and run the full suite against it
-	@docker rm -f purser-test-pg >/dev/null 2>&1 || true
+	@docker rm -fv purser-test-pg >/dev/null 2>&1 || true
 	@docker run -d --name purser-test-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=purser_test \
+		--mount type=tmpfs,destination=/var/lib/postgresql/data,tmpfs-size=1g \
 		-p 55432:5432 postgres:16-alpine >/dev/null
 	@echo "waiting for postgres..." && sleep 3
 	@PURSER_TEST_DATABASE_URL="postgres://postgres:test@localhost:55432/purser_test?sslmode=disable" \
-		$(GO) test -race ./... ; rc=$$? ; docker rm -f purser-test-pg >/dev/null 2>&1 ; exit $$rc
+		$(GO) test -race ./... ; rc=$$? ; docker rm -fv purser-test-pg >/dev/null 2>&1 ; exit $$rc
 
 vet: ## go vet
 	$(GO) vet ./...
