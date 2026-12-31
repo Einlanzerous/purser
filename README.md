@@ -416,7 +416,8 @@ Preview — nothing revoked. Re-run with --apply to revoke 3 services.
 
 **It previews by default.** `invite` acts without asking because granting access
 twice is merely wasteful; revoking the wrong person is not undone by running it
-again. `--apply` is what acts, and a dry run makes *no connector call at all*.
+again. `--apply` is what acts, and a dry run makes *no connector call at all*
+(the one upstream call is the policy read described at the end of this section).
 There is no bulk mode either — `--email` is required and always names one person,
 which is a stronger guard than the `--all` flag `reconcile` needs.
 
@@ -462,6 +463,13 @@ the row and says so; `person show` displays it with a REVOKED date.
 > sign-in is gated by the Cloudflare Access group, so an offboard that skips
 > `cloudflare` leaves a working login behind. The CLI warns when that happens,
 > but the half-done case looks finished, which is why it is worth stating twice.
+
+**The group is not the only way in.** If the shared members policy
+(`PURSER_CF_ACCESS_MEMBERS_POLICY_ID`) also includes an email domain, an address
+there can still sign in after being removed from the group. The preview and the
+result say so, and say when it applies to this person, without printing the
+domain. That has to be dealt with at the mail domain or in Cloudflare. If the
+policy cannot be read they say that; offboarding goes ahead either way.
 
 ### Standing a service up
 

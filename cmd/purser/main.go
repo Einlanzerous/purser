@@ -125,8 +125,10 @@ type app struct {
 	// one is keyed on a person, the other on a hostname, and they share no
 	// types. The composition root is where they meet, and it is the only place
 	// they do.
-	spin    *spinup.Service
-	cleanup func()
+	spin *spinup.Service
+	// domainRule is the one upstream read an offboard preview makes (SERV-520).
+	domainRule domainRuleReader
+	cleanup    func()
 }
 
 // setup connects the store, applies migrations, seeds the service table from the
@@ -173,7 +175,8 @@ func setup(ctx context.Context) (*app, error) {
 	)
 	spin := spinup.New(st, spinupRegistry(cfg), spinup.WithTunnels(tunnelSet(cfg)),
 		spinup.WithLockList(spinup.ParseLockList(cfg.OwnerOnlyHosts)))
-	return &app{cfg: cfg, store: st, svc: svc, spin: spin, cleanup: pool.Close}, nil
+	domainRule := cloudflare.NewAccess(accessConfig(cfg)).MembersDomainRule
+	return &app{cfg: cfg, store: st, svc: svc, spin: spin, domainRule: domainRule, cleanup: pool.Close}, nil
 }
 
 // spinupRegistry wires the three edge provisioners (PRSR-28/29/30).

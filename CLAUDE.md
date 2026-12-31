@@ -89,7 +89,10 @@ The tree is the directory tour. Only the rules the tree does not show:
   conflict target infers on `lower(email)`.
 - **`offboard` previews; `invite` acts.** A dry run makes no connector call at
   all; `--apply` acts; `--email` is required and always one person, no bulk
-  mode. Dry run and apply share one code path.
+  mode. Dry run and apply share one code path. The CLI makes one upstream
+  **read** beside them, of the shared members policy, to say that an email domain
+  rule still lets a person in (SERV-520). It never prints the domain, and never
+  changes the exit code.
 - **Only a successful `Deprovision` marks an account `deprovisioned`.**
   `failed` and `unavailable` leave it active so the next run retries.
   `revoked-not-recorded` (connector succeeded, write failed) is its own status

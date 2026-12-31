@@ -421,6 +421,13 @@ A dry run makes **no connector call at all**, not merely no mutating one. Dry ru
 and apply share a code path, so the preview is exactly what the apply does — the
 same property `audit`/`reconcile` have, for the same reason.
 
+The CLI makes one upstream read beside that walk (SERV-520): when
+`PURSER_CF_ACCESS_MEMBERS_POLICY_ID` is set, it reads the shared members policy,
+because an `email_domain` rule there admits an address whether or not it is in the
+Access group. It says so, says when the person's address is at that domain, never
+prints the domain, and says the policy could not be read when it could not. It
+runs after the revocations and never changes the exit code.
+
 The asymmetry on the first row is the whole argument: granting access twice is
 wasteful, and revoking the wrong person is not undone by running the command
 again.
